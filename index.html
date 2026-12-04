@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#100d0d">
+    <title>DOOM WEBGL2 CLONE</title>
+    <link rel="stylesheet" href="main.css">
+  </head>
+  <body>
+    <main class="screen">
+      <button class="audio-toggle" id="audio-toggle" type="button" aria-pressed="true">AUDIO: ON</button>
+      <section class="menu" aria-labelledby="game-title">
+        <p class="eyebrow">A WebGL2 arena awaits</p>
+        <h1 id="game-title">DOOM<span>WEBGL2 CLONE</span></h1>
+        <div class="rule" aria-hidden="true"></div>
+        <nav class="menu-list" aria-label="Main menu">
+          <button class="menu-button" type="button" data-screen="start" aria-current="true">New Game</button>
+          <button class="menu-button" type="button" data-screen="options" aria-current="false">Options</button>
+          <button class="menu-button" type="button" data-screen="credits" aria-current="false">Credits</button>
+        </nav>
+        <section class="content" id="menu-content" aria-live="polite">
+          <h2>Ready, Marine?</h2>
+          <p>Choose your next move.</p>
+        </section>
+        <p class="hint">Use ↑ ↓ to navigate · Enter to select</p>
+      </section>
+      <section class="game-view" id="game-view" aria-label="Room preview" hidden>
+        <canvas class="scene-canvas" id="scene-canvas" tabindex="0" aria-label="Room rendered in WebGL2. Drag or use the arrow keys to look, and WASD or the movement joystick to move. Press P to pause or Q to return to the main menu."></canvas>
+        <div class="crosshair" aria-hidden="true"></div>
+        <div class="weapon" aria-hidden="true">
+          <span class="weapon__muzzle"></span>
+          <span class="weapon__barrel"></span>
+          <span class="weapon__body"></span>
+          <span class="weapon__grip"></span>
+          <span class="weapon__accent"></span>
+        </div>
+        <div class="game-hud">
+          <p>ROOM PREVIEW <span>·</span> LIGHTING TEST</p>
+          <p class="game-controls">DRAG / ARROWS LOOK · WASD / STICK MOVE · SPACE JUMP · P PAUSE · Q MENU</p>
+        </div>
+        <div class="movement-stick" id="movement-stick" role="group" aria-label="Movement joystick. Drag up to move forward.">
+          <span class="movement-stick__thumb" aria-hidden="true"></span>
+        </div>
+        <button class="jump-button" id="jump-button" type="button">JUMP</button>
+        <p class="scene-message" id="scene-message" role="status" hidden></p>
+        <section class="pause-menu" id="pause-menu" aria-labelledby="pause-title" hidden>
+          <p class="eyebrow">Game paused</p>
+          <h2 id="pause-title">PAUSED</h2>
+          <label for="lighting-mode">LIGHTING MODE</label>
+          <select id="lighting-mode">
+            <option value="ambient">AMBIENT</option>
+            <option value="point">POINT LIGHTS</option>
+            <option value="mixed" selected>AMBIENT + POINT</option>
+          </select>
+          <label for="light-brightness">LIGHT BRIGHTNESS <output id="brightness-value">1.2×</output></label>
+          <input id="light-brightness" type="range" min="0.6" max="1.8" step="0.1" value="1.2">
+          <button class="resume-button" id="resume-button" type="button">RESUME</button>
+          <p class="pause-hint">PRESS P OR ESC TO RESUME · Q TO MAIN MENU</p>
+        </section>
+      </section>
+      <div class="scanlines" aria-hidden="true"></div>
+    </main>
+    <script src="audio.js"></script>
+    <script src="scene.js"></script>
+    <script src="main.js"></script>
+  </body>
+</html>

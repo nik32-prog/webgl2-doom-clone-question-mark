@@ -1,0 +1,338 @@
+const menuButtons = [...document.querySelectorAll(".menu-button")];
+const content = document.querySelector("#menu-content");
+const audioButton = document.querySelector("#audio-toggle");
+const menu = document.querySelector(".menu");
+const gameView = document.querySelector("#game-view");
+const movementStick = document.querySelector("#movement-stick");
+const movementStickThumb = movementStick.querySelector(".movement-stick__thumb");
+const pauseMenu = document.querySelector("#pause-menu");
+const lightingMode = document.querySelector("#lighting-mode");
+const brightnessInput = document.querySelector("#light-brightness");
+const brightnessValue = document.querySelector("#brightness-value");
+const resumeButton = document.querySelector("#resume-button");
+const jumpButton = document.querySelector("#jump-button");
+const sceneCanvas = document.querySelector("#scene-canvas");
+
+const screens = {
+  start: {
+    title: "Ready, Marine?",
+    body: "Choose your next move.",
+  },
+  options: {
+    title: "Options",
+    body: "Difficulty: <button class=\"back-button\" type=\"button\" data-action=\"difficulty\">NORMAL</button>",
+  },
+  credits: {
+    title: "Credits",
+    body: "A small WebGL2 experiment. Built for the love of fast, fiery arenas.",
+  },
+};
+
+let selectedIndex = 0;
+let difficultyIndex = 1;
+const difficulties = ["EASY", "NORMAL", "HARD"];
+const heldKeys = new Set();
+const turnSpeed = 1.8;
+const moveSpeed = 8;
+let controlFrame = null;
+let previousFrameTime = 0;
+let joystickPointerId = null;
+let joystickForward = 0;
+let joystickStrafe = 0;
+let jumpQueued = false;
+
+function resetJoystick() {
+  joystickPointerId = null;
+  joystickForward = 0;
+  joystickStrafe = 0;
+  movementStickThumb.style.setProperty("--stick-x", "0px");
+  movementStickThumb.style.setProperty("--stick-y", "0px");
+}
+
+function updateJoystick(event) {
+  const bounds = movementStick.getBoundingClientRect();
+  const radius = (bounds.width - movementStickThumb.offsetWidth) / 2;
+  const deltaX = event.clientX - (bounds.left + bounds.width / 2);
+  const deltaY = event.clientY - (bounds.top + bounds.height / 2);
+  const distance = Math.hypot(deltaX, deltaY);
+  const scale = distance > radius ? radius / distance : 1;
+  const x = deltaX * scale;
+  const y = deltaY * scale;
+  const deadZone = 0.12;
+
+  movementStickThumb.style.setProperty("--stick-x", `${x}px`);
+  movementStickThumb.style.setProperty("--stick-y", `${y}px`);
+  joystickStrafe = Math.abs(x / radius) < deadZone ? 0 : x / radius;
+  joystickForward = Math.abs(y / radius) < deadZone ? 0 : -y / radius;
+}
+
+movementStick.addEventListener("pointerdown", (event) => {
+  if (event.pointerType === "mouse" && event.button !== 0) return;
+  joystickPointerId = event.pointerId;
+  movementStick.setPointerCapture(event.pointerId);
+  updateJoystick(event);
+});
+
+movementStick.addEventListener("pointermove", (event) => {
+  if (event.pointerId === joystickPointerId) updateJoystick(event);
+});
+
+function endJoystickPointer(event) {
+  if (event.pointerId !== joystickPointerId) return;
+  resetJoystick();
+}
+
+movementStick.addEventListener("pointerup", endJoystickPointer);
+movementStick.addEventListener("pointercancel", endJoystickPointer);
+jumpButton.addEventListener("click", () => {
+  if (!gameView.hidden && pauseMenu.hidden) jumpQueued = true;
+});
+
+function updateGameControls(time) {
+  if (gameView.hidden) {
+    controlFrame = null;
+    return;
+  }
+
+  const deltaTime = previousFrameTime
+    ? Math.min((time - previousFrameTime) / 1000, 0.05)
+    : 0;
+  previousFrameTime = time;
+
+  let yaw = (heldKeys.has("arrowright") ? 1 : 0) - (heldKeys.has("arrowleft") ? 1 : 0);
+  let pitch = (heldKeys.has("arrowup") ? 1 : 0) - (heldKeys.has("arrowdown") ? 1 : 0);
+  let forward = (heldKeys.has("w") ? 1 : 0) - (heldKeys.has("s") ? 1 : 0) + joystickForward;
+  let strafe = (heldKeys.has("d") ? 1 : 0) - (heldKeys.has("a") ? 1 : 0) + joystickStrafe;
+  const movementLength = Math.hypot(forward, strafe);
+
+  if (movementLength > 1) {
+    forward /= movementLength;
+    strafe /= movementLength;
+  }
+
+  yaw *= turnSpeed * deltaTime;
+  pitch *= turnSpeed * deltaTime;
+  forward *= moveSpeed * deltaTime;
+  strafe *= moveSpeed * deltaTime;
+
+  const shouldJump = jumpQueued;
+  jumpQueued = false;
+  window.roomScene.control(yaw, pitch, forward, strafe, deltaTime, shouldJump);
+  controlFrame = requestAnimationFrame(updateGameControls);
+}
+
+function selectMenuItem(index) {
+  const previousIndex = selectedIndex;
+  selectedIndex = (index + menuButtons.length) % menuButtons.length;
+
+  menuButtons.forEach((button, buttonIndex) => {
+    button.setAttribute("aria-current", String(buttonIndex === selectedIndex));
+  });
+
+  if (selectedIndex !== previousIndex) {
+    window.menuAudio.playNavigation();
+  }
+}
+
+function showScreen(screenName) {
+  const screen = screens[screenName];
+  if (!screen) return;
+
+  content.innerHTML = `<h2>${screen.title}</h2><p>${screen.body}</p>`;
+  if (screenName !== "start") {
+    content.insertAdjacentHTML(
+      "beforeend",
+      '<button class="back-button" type="button" data-action="back">BACK</button>',
+    );
+  }
+}
+
+function startGame() {
+  menu.hidden = true;
+  gameView.hidden = false;
+  gameView.classList.remove("is-paused");
+  pauseMenu.hidden = true;
+  previousFrameTime = 0;
+  jumpQueued = false;
+  window.roomScene.reset();
+  controlFrame = requestAnimationFrame(updateGameControls);
+  sceneCanvas.focus();
+}
+
+function returnToMenu() {
+  if (controlFrame !== null) cancelAnimationFrame(controlFrame);
+  controlFrame = null;
+  previousFrameTime = 0;
+  heldKeys.clear();
+  jumpQueued = false;
+  resetJoystick();
+  pauseMenu.hidden = true;
+  gameView.classList.remove("is-paused");
+  gameView.hidden = true;
+  menu.hidden = false;
+  showScreen("start");
+  menuButtons[0].focus();
+}
+
+function pauseGame() {
+  if (controlFrame !== null) cancelAnimationFrame(controlFrame);
+  controlFrame = null;
+  previousFrameTime = 0;
+  heldKeys.clear();
+  jumpQueued = false;
+  resetJoystick();
+  gameView.classList.add("is-paused");
+  pauseMenu.hidden = false;
+  lightingMode.focus();
+}
+
+function resumeGame() {
+  pauseMenu.hidden = true;
+  gameView.classList.remove("is-paused");
+  previousFrameTime = 0;
+  controlFrame = requestAnimationFrame(updateGameControls);
+  sceneCanvas.focus();
+}
+
+function togglePause() {
+  if (pauseMenu.hidden) {
+    pauseGame();
+  } else {
+    resumeGame();
+  }
+}
+
+menuButtons.forEach((button, index) => {
+  button.addEventListener("focus", () => selectMenuItem(index));
+  button.addEventListener("click", () => {
+    selectMenuItem(index);
+    window.menuAudio.playSelect();
+    if (button.dataset.screen === "start") {
+      startGame();
+    } else {
+      showScreen(button.dataset.screen);
+    }
+  });
+});
+
+resumeButton.addEventListener("click", resumeGame);
+
+lightingMode.addEventListener("change", () => {
+  window.roomScene.setLightingMode(lightingMode.value);
+});
+
+brightnessInput.addEventListener("input", () => {
+  const brightness = Number(brightnessInput.value);
+  brightnessValue.value = `${brightness.toFixed(1)}×`;
+  window.roomScene.setBrightness(brightness);
+});
+
+audioButton.addEventListener("click", () => {
+  if (window.menuAudio.isEnabled()) {
+    window.menuAudio.disable();
+    updateAudioButton(false, "AUDIO: OFF");
+    return;
+  }
+
+  void enableAudioByDefault();
+});
+
+content.addEventListener("click", (event) => {
+  const action = event.target.closest("[data-action]")?.dataset.action;
+  if (action === "back") {
+    window.menuAudio.playSelect();
+    showScreen("start");
+    menuButtons[selectedIndex].focus();
+  }
+  if (action === "difficulty") {
+    difficultyIndex = (difficultyIndex + 1) % difficulties.length;
+    event.target.textContent = difficulties[difficultyIndex];
+    window.menuAudio.playSelect();
+  }
+});
+
+document.addEventListener("keydown", (event) => {
+  const key = event.key.toLowerCase();
+  if (!gameView.hidden && key === "q") {
+    if (!event.repeat) returnToMenu();
+    event.preventDefault();
+    return;
+  }
+  if (!gameView.hidden && ["p", "escape"].includes(key)) {
+    if (!event.repeat) togglePause();
+    event.preventDefault();
+    return;
+  }
+  if (!gameView.hidden) {
+    if (!pauseMenu.hidden) return;
+    if (event.key === " ") {
+      event.preventDefault();
+      if (!event.repeat) jumpQueued = true;
+      return;
+    }
+    if (["arrowleft", "arrowright", "arrowup", "arrowdown", "w", "a", "s", "d"].includes(key)) {
+      event.preventDefault();
+      heldKeys.add(key);
+    }
+    return;
+  }
+
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    event.preventDefault();
+    const direction = event.key === "ArrowDown" ? 1 : -1;
+    selectMenuItem(selectedIndex + direction);
+    menuButtons[selectedIndex].focus();
+  } else if (event.key === "Enter" && !event.target.matches("button")) {
+    menuButtons[selectedIndex].click();
+  } else if (event.key === "Escape") {
+    showScreen("start");
+    menuButtons[selectedIndex].focus();
+  }
+});
+
+document.addEventListener("keyup", (event) => {
+  heldKeys.delete(event.key.toLowerCase());
+});
+
+window.addEventListener("blur", () => {
+  heldKeys.clear();
+  jumpQueued = false;
+  resetJoystick();
+});
+
+function updateAudioButton(enabled, label) {
+  audioButton.textContent = label;
+  audioButton.setAttribute("aria-pressed", String(enabled));
+}
+
+async function enableAudioByDefault() {
+  try {
+    const enabled = await window.menuAudio.enable();
+    const isEnabled = enabled || window.menuAudio.isEnabled();
+    updateAudioButton(isEnabled, isEnabled ? "AUDIO: ON" : "AUDIO UNAVAILABLE");
+    return isEnabled;
+  } catch (error) {
+    if (window.menuAudio.isEnabled()) {
+      updateAudioButton(true, "AUDIO: ON");
+      return true;
+    }
+    if (error.name === "NotAllowedError") {
+      updateAudioButton(false, "AUDIO: TAP TO ENABLE");
+      return false;
+    }
+    updateAudioButton(false, "AUDIO ERROR");
+    console.error("Could not enable default audio:", error);
+    return false;
+  }
+}
+
+void enableAudioByDefault();
+
+window.addEventListener("pointerdown", (event) => {
+  if (audioButton.contains(event.target) || window.menuAudio.isEnabled()) return;
+  void enableAudioByDefault();
+}, { once: true, capture: true });
+
+window.addEventListener("keydown", () => {
+  if (!window.menuAudio.isEnabled()) void enableAudioByDefault();
+}, { once: true, capture: true });

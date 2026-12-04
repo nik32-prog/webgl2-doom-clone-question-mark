@@ -1,0 +1,668 @@
+(() => {
+  const canvas = document.querySelector("#scene-canvas");
+  const message = document.querySelector("#scene-message");
+  const gl = canvas.getContext("webgl2", { alpha: false, antialias: true });
+
+  function showError(text, error) {
+    message.textContent = text;
+    message.hidden = false;
+    console.error(text, error);
+  }
+
+  if (!gl) {
+    showError("WebGL2 is unavailable in this browser.", new Error("Could not create a WebGL2 context."));
+    window.roomScene = {
+      render() {},
+      turn() {},
+      control() {},
+      reset() {},
+      setLightingMode() {},
+      setBrightness() {},
+    };
+    return;
+  }
+
+  const vertexShaderSource = `#version 300 es
+    in vec3 aPosition;
+    in vec3 aNormal;
+    in vec3 aColor;
+    uniform mat4 uProjection;
+    uniform mat4 uView;
+    out vec3 vNormal;
+    out vec3 vColor;
+    out vec3 vWorldPosition;
+
+    void main() {
+      gl_Position = uProjection * uView * vec4(aPosition, 1.0);
+      vNormal = aNormal;
+      vColor = aColor;
+      vWorldPosition = aPosition;
+    }
+  `;
+
+  const fragmentShaderSource = `#version 300 es
+    precision highp float;
+    in vec3 vNormal;
+    in vec3 vColor;
+    in vec3 vWorldPosition;
+    uniform vec3 uSkyAmbient;
+    uniform vec3 uGroundAmbient;
+    uniform vec3 uLightPositions[2];
+    uniform vec3 uLightColors[2];
+    uniform int uLightingMode;
+    uniform float uBrightness;
+    out vec4 outColor;
+
+    void main() {
+      vec3 normal = normalize(vNormal);
+      float hemisphere = clamp(normal.y * 0.5 + 0.5, 0.0, 1.0);
+      vec3 ambient = mix(uGroundAmbient, uSkyAmbient, hemisphere);
+      vec3 pointLighting = vec3(0.0);
+
+      for (int i = 0; i < 2; i++) {
+        vec3 toLight = uLightPositions[i] - vWorldPosition;
+        float distanceToLight = length(toLight);
+        float diffuse = max(dot(normal, normalize(toLight)), 0.0);
+        float attenuation = 1.0 / (1.0 + 0.08 * distanceToLight + 0.025 * distanceToLight * distanceToLight);
+        pointLighting += uLightColors[i] * diffuse * attenuation * 2.6;
+      }
+
+      vec3 lighting = vec3(0.12) + pointLighting;
+      if (uLightingMode != 1) lighting += ambient;
+      if (uLightingMode == 0) lighting = ambient;
+      outColor = vec4(vColor * lighting * uBrightness, 1.0);
+    }
+  `;
+
+  function compileShader(type, source) {
+    const shader = gl.createShader(type);
+    if (!shader) throw new Error("Could not allocate a WebGL shader.");
+
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+      const error = gl.getShaderInfoLog(shader) || "Unknown shader compilation error.";
+      gl.deleteShader(shader);
+      throw new Error(error);
+    }
+    return shader;
+  }
+
+  function createProgram() {
+    const program = gl.createProgram();
+    if (!program) throw new Error("Could not allocate a WebGL program.");
+
+    const vertexShader = compileShader(gl.VERTEX_SHADER, vertexShaderSource);
+    const fragmentShader = compileShader(gl.FRAGMENT_SHADER, fragmentShaderSource);
+    gl.attachShader(program, vertexShader);
+    gl.attachShader(program, fragmentShader);
+    gl.linkProgram(program);
+    gl.deleteShader(vertexShader);
+    gl.deleteShader(fragmentShader);
+
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      const error = gl.getProgramInfoLog(program) || "Unknown shader link error.";
+      gl.deleteProgram(program);
+      throw new Error(error);
+    }
+    return program;
+  }
+
+  function addQuad(vertices, corners, normal, color) {
+    for (const index of [0, 1, 2, 0, 2, 3]) {
+      vertices.push(...corners[index], ...normal, ...color);
+    }
+  }
+
+  const roomBounds = { left: -14, right: 14, floor: 0, ceiling: 12, front: 14, back: -30 };
+  const playerHalfWidth = 0.35;
+  const playerHalfHeight = 0.9;
+  const playerEyeOffset = 0.65;
+  const obstacles = [
+    { center: [0, 0.6, 0.5], half: [2.2, 0.6, 0.65], color: [0.67, 0.21, 0.12] },
+    { center: [5, 1.05, -9], half: [1.4, 1.05, 1.4], color: [0.14, 0.42, 0.52] },
+    { center: [-5, 0.45, -12], half: [1.5, 0.45, 1.5], color: [0.75, 0.42, 0.15] },
+    { center: [0, 1.15, -20], half: [2.1, 1.15, 1.1], color: [0.55, 0.3, 0.52] },
+  ];
+  const enemies = [
+    { x: -8, z: -15, startX: -8, startZ: -15, centerY: 0.8, halfX: 0.45, halfY: 0.8, halfZ: 0.45, yaw: 0, speed: 1.5, color: [0.82, 0.12, 0.08] },
+    { x: 8, z: -18, startX: 8, startZ: -18, centerY: 0.8, halfX: 0.45, halfY: 0.8, halfZ: 0.45, yaw: 0, speed: 1.35, color: [0.72, 0.18, 0.08] },
+    { x: 0, z: -27, startX: 0, startZ: -27, centerY: 0.8, halfX: 0.45, halfY: 0.8, halfZ: 0.45, yaw: 0, speed: 1.6, color: [0.9, 0.24, 0.08] },
+  ];
+
+  function addBox(vertices, center, half, color) {
+    const [x, y, z] = center;
+    const [halfX, halfY, halfZ] = half;
+    addQuad(vertices, [
+      [x - halfX, y - halfY, z + halfZ], [x + halfX, y - halfY, z + halfZ],
+      [x + halfX, y + halfY, z + halfZ], [x - halfX, y + halfY, z + halfZ],
+    ], [0, 0, 1], color);
+    addQuad(vertices, [
+      [x + halfX, y - halfY, z - halfZ], [x - halfX, y - halfY, z - halfZ],
+      [x - halfX, y + halfY, z - halfZ], [x + halfX, y + halfY, z - halfZ],
+    ], [0, 0, -1], color);
+    addQuad(vertices, [
+      [x + halfX, y - halfY, z + halfZ], [x + halfX, y - halfY, z - halfZ],
+      [x + halfX, y + halfY, z - halfZ], [x + halfX, y + halfY, z + halfZ],
+    ], [1, 0, 0], color);
+    addQuad(vertices, [
+      [x - halfX, y - halfY, z - halfZ], [x - halfX, y - halfY, z + halfZ],
+      [x - halfX, y + halfY, z + halfZ], [x - halfX, y + halfY, z - halfZ],
+    ], [-1, 0, 0], color);
+    addQuad(vertices, [
+      [x - halfX, y + halfY, z + halfZ], [x + halfX, y + halfY, z + halfZ],
+      [x + halfX, y + halfY, z - halfZ], [x - halfX, y + halfY, z - halfZ],
+    ], [0, 1, 0], color);
+    addQuad(vertices, [
+      [x - halfX, y - halfY, z - halfZ], [x + halfX, y - halfY, z - halfZ],
+      [x + halfX, y - halfY, z + halfZ], [x - halfX, y - halfY, z + halfZ],
+    ], [0, -1, 0], color);
+  }
+
+  function addOrientedBox(vertices, center, half, color, yaw) {
+    const box = [];
+    addBox(box, [0, 0, 0], half, color);
+    const cosine = Math.cos(yaw);
+    const sine = Math.sin(yaw);
+
+    for (let index = 0; index < box.length; index += 9) {
+      const x = box[index];
+      const y = box[index + 1];
+      const z = box[index + 2];
+      const normalX = box[index + 3];
+      const normalY = box[index + 4];
+      const normalZ = box[index + 5];
+      vertices.push(
+        center[0] + x * cosine + z * sine,
+        center[1] + y,
+        center[2] - x * sine + z * cosine,
+        normalX * cosine + normalZ * sine,
+        normalY,
+        -normalX * sine + normalZ * cosine,
+        box[index + 6],
+        box[index + 7],
+        box[index + 8],
+      );
+    }
+  }
+
+  function createRoomVertices() {
+    const vertices = [];
+    const { left, right, floor, ceiling, front, back } = roomBounds;
+
+    addQuad(vertices, [
+      [left, floor, front], [left, floor, back],
+      [left, ceiling, back], [left, ceiling, front],
+    ], [1, 0, 0], [0.62, 0.16, 0.12]);
+
+    addQuad(vertices, [
+      [right, floor, back], [right, floor, front],
+      [right, ceiling, front], [right, ceiling, back],
+    ], [-1, 0, 0], [0.10, 0.42, 0.46]);
+
+    addQuad(vertices, [
+      [left, floor, back], [right, floor, back],
+      [right, ceiling, back], [left, ceiling, back],
+    ], [0, 0, 1], [0.68, 0.36, 0.12]);
+
+    addQuad(vertices, [
+      [left, floor, front], [right, floor, front],
+      [right, floor, back], [left, floor, back],
+    ], [0, 1, 0], [0.30, 0.27, 0.30]);
+
+    addQuad(vertices, [
+      [left, ceiling, back], [right, ceiling, back],
+      [right, ceiling, front], [left, ceiling, front],
+    ], [0, -1, 0], [0.38, 0.34, 0.34]);
+
+    for (const obstacle of obstacles) {
+      addBox(vertices, obstacle.center, obstacle.half, obstacle.color);
+    }
+
+    return new Float32Array(vertices);
+  }
+
+  function perspective(out, fieldOfView, aspect, near, far) {
+    const scale = 1 / Math.tan(fieldOfView / 2);
+    out.fill(0);
+    out[0] = scale / aspect;
+    out[5] = scale;
+    out[10] = (far + near) / (near - far);
+    out[11] = -1;
+    out[14] = (2 * far * near) / (near - far);
+  }
+
+  function normalize(vector) {
+    const length = Math.hypot(vector[0], vector[1], vector[2]);
+    return vector.map((value) => value / length);
+  }
+
+  function cross(a, b) {
+    return [
+      a[1] * b[2] - a[2] * b[1],
+      a[2] * b[0] - a[0] * b[2],
+      a[0] * b[1] - a[1] * b[0],
+    ];
+  }
+
+  function dot(a, b) {
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  }
+
+  function lookAt(out, eye, target, up) {
+    const zAxis = normalize([eye[0] - target[0], eye[1] - target[1], eye[2] - target[2]]);
+    const xAxis = normalize(cross(up, zAxis));
+    const yAxis = cross(zAxis, xAxis);
+
+    out[0] = xAxis[0];
+    out[1] = yAxis[0];
+    out[2] = zAxis[0];
+    out[3] = 0;
+    out[4] = xAxis[1];
+    out[5] = yAxis[1];
+    out[6] = zAxis[1];
+    out[7] = 0;
+    out[8] = xAxis[2];
+    out[9] = yAxis[2];
+    out[10] = zAxis[2];
+    out[11] = 0;
+    out[12] = -dot(xAxis, eye);
+    out[13] = -dot(yAxis, eye);
+    out[14] = -dot(zAxis, eye);
+    out[15] = 1;
+  }
+
+  try {
+    const program = createProgram();
+    const vertexArray = gl.createVertexArray();
+    const buffer = gl.createBuffer();
+    const enemyVertexArray = gl.createVertexArray();
+    const enemyBuffer = gl.createBuffer();
+    if (!vertexArray || !buffer || !enemyVertexArray || !enemyBuffer) {
+      throw new Error("Could not allocate scene geometry.");
+    }
+
+    gl.bindVertexArray(vertexArray);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    const vertices = createRoomVertices();
+    gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
+
+    const stride = 9 * Float32Array.BYTES_PER_ELEMENT;
+    for (const [location, size, offset] of [[0, 3, 0], [1, 3, 3], [2, 3, 6]]) {
+      gl.enableVertexAttribArray(location);
+      gl.vertexAttribPointer(location, size, gl.FLOAT, false, stride, offset * Float32Array.BYTES_PER_ELEMENT);
+    }
+
+    gl.bindVertexArray(enemyVertexArray);
+    gl.bindBuffer(gl.ARRAY_BUFFER, enemyBuffer);
+    for (const [location, size, offset] of [[0, 3, 0], [1, 3, 3], [2, 3, 6]]) {
+      gl.enableVertexAttribArray(location);
+      gl.vertexAttribPointer(location, size, gl.FLOAT, false, stride, offset * Float32Array.BYTES_PER_ELEMENT);
+    }
+
+    gl.useProgram(program);
+    const projectionLocation = gl.getUniformLocation(program, "uProjection");
+    const viewLocation = gl.getUniformLocation(program, "uView");
+    const lightingModeLocation = gl.getUniformLocation(program, "uLightingMode");
+    const brightnessLocation = gl.getUniformLocation(program, "uBrightness");
+    gl.uniform3f(gl.getUniformLocation(program, "uSkyAmbient"), 0.95, 0.87, 0.78);
+    gl.uniform3f(gl.getUniformLocation(program, "uGroundAmbient"), 0.43, 0.41, 0.48);
+    gl.uniform3fv(gl.getUniformLocation(program, "uLightPositions[0]"), new Float32Array([
+      -3, 3.5, -2.5,
+      3, 3.5, -6,
+    ]));
+    gl.uniform3fv(gl.getUniformLocation(program, "uLightColors[0]"), new Float32Array([
+      1.0, 0.34, 0.14,
+      0.18, 0.48, 1.0,
+    ]));
+    gl.uniform1i(lightingModeLocation, 2);
+    gl.uniform1f(brightnessLocation, 1.2);
+    gl.enable(gl.DEPTH_TEST);
+    gl.clearColor(0.035, 0.025, 0.04, 1);
+
+    const projection = new Float32Array(16);
+    const view = new Float32Array(16);
+    const player = { x: 0, z: 8, centerY: playerHalfHeight, velocityY: 0, jumpsUsed: 0 };
+    const eye = [player.x, player.centerY + playerEyeOffset, player.z];
+    const target = [player.x, eye[1], player.z - 1];
+    const lookDistance = 7.8;
+    let yaw = 0;
+    let pitch = 0;
+
+    function setLightingMode(mode) {
+      const modes = { ambient: 0, point: 1, mixed: 2 };
+      if (!Object.hasOwn(modes, mode)) throw new Error(`Unknown lighting mode: ${mode}`);
+      gl.uniform1i(lightingModeLocation, modes[mode]);
+      render();
+    }
+
+    function setBrightness(value) {
+      const brightness = Number(value);
+      if (!Number.isFinite(brightness)) throw new Error("Brightness must be a finite number.");
+      gl.uniform1f(brightnessLocation, Math.max(0.6, Math.min(1.8, brightness)));
+      render();
+    }
+
+    function overlapsHorizontal(
+      x,
+      z,
+      obstacle,
+      halfX = playerHalfWidth,
+      halfZ = playerHalfWidth,
+      angle = yaw,
+    ) {
+      const cosine = Math.cos(angle);
+      const sine = Math.sin(angle);
+      const obstacleAngle = obstacle.angle || 0;
+      const obstacleCosine = Math.cos(obstacleAngle);
+      const obstacleSine = Math.sin(obstacleAngle);
+      const bodyAxes = [[cosine, sine], [sine, -cosine]];
+      const obstacleAxes = [
+        [obstacleCosine, obstacleSine],
+        [obstacleSine, -obstacleCosine],
+      ];
+      const axes = [...bodyAxes, ...obstacleAxes];
+      const [obstacleX, , obstacleZ] = obstacle.center;
+      const [obstacleHalfX, , obstacleHalfZ] = obstacle.half;
+
+      for (const [axisX, axisZ] of axes) {
+        const bodyRadius = halfX * Math.abs(axisX * bodyAxes[0][0] + axisZ * bodyAxes[0][1])
+          + halfZ * Math.abs(axisX * bodyAxes[1][0] + axisZ * bodyAxes[1][1]);
+        const obstacleRadius =
+          obstacleHalfX * Math.abs(axisX * obstacleAxes[0][0] + axisZ * obstacleAxes[0][1])
+          + obstacleHalfZ * Math.abs(axisX * obstacleAxes[1][0] + axisZ * obstacleAxes[1][1]);
+        const separation = Math.abs((obstacleX - x) * axisX + (obstacleZ - z) * axisZ);
+        if (separation >= bodyRadius + obstacleRadius) return false;
+      }
+
+      return true;
+    }
+
+    function canOccupy(x, z, centerY, angle, halfX, halfY, halfZ, movingEnemy = null) {
+      const cosine = Math.cos(angle);
+      const sine = Math.sin(angle);
+      const extentX = halfX * Math.abs(cosine) + halfZ * Math.abs(sine);
+      const extentZ = halfX * Math.abs(sine) + halfZ * Math.abs(cosine);
+      if (
+        x - extentX < roomBounds.left || x + extentX > roomBounds.right
+        || z - extentZ < roomBounds.back || z + extentZ > roomBounds.front
+      ) {
+        return false;
+      }
+
+      function overlapsBody(obstacle) {
+        const verticallySeparated =
+          centerY + halfY <= obstacle.center[1] - obstacle.half[1]
+          || centerY - halfY >= obstacle.center[1] + obstacle.half[1];
+        return !verticallySeparated && overlapsHorizontal(x, z, obstacle, halfX, halfZ, angle);
+      }
+
+      if (obstacles.some(overlapsBody)) return false;
+
+      for (const enemy of enemies) {
+        if (enemy === movingEnemy) continue;
+        const enemyBox = {
+          center: [enemy.x, enemy.centerY, enemy.z],
+          half: [enemy.halfX, enemy.halfY, enemy.halfZ],
+          angle: enemy.yaw,
+        };
+        if (overlapsBody(enemyBox)) return false;
+      }
+
+      if (movingEnemy) {
+        const playerBox = {
+          center: [player.x, player.centerY, player.z],
+          half: [playerHalfWidth, playerHalfHeight, playerHalfWidth],
+          angle: yaw,
+        };
+        if (overlapsBody(playerBox)) return false;
+      }
+
+      return true;
+    }
+
+    function moveBody(body, deltaX, deltaZ, angle, halfX, halfY, halfZ, movingEnemy = null) {
+      const steps = Math.max(1, Math.ceil(Math.hypot(deltaX, deltaZ) / 0.1));
+      const stepX = deltaX / steps;
+      const stepZ = deltaZ / steps;
+      const canMoveTo = (x, z) => canOccupy(
+        x,
+        z,
+        body.centerY,
+        angle,
+        halfX,
+        halfY,
+        halfZ,
+        movingEnemy,
+      );
+
+      for (let step = 0; step < steps; step += 1) {
+        if (canMoveTo(body.x + stepX, body.z + stepZ)) {
+          body.x += stepX;
+          body.z += stepZ;
+          continue;
+        }
+        const movedX = canMoveTo(body.x + stepX, body.z);
+        const movedZ = canMoveTo(body.x, body.z + stepZ);
+        if (movedX) body.x += stepX;
+        if (movedZ) body.z += stepZ;
+        if (!movedX && !movedZ) {
+          const perpendicularX = -stepZ;
+          const perpendicularZ = stepX;
+          if (canMoveTo(body.x + perpendicularX, body.z + perpendicularZ)) {
+            body.x += perpendicularX;
+            body.z += perpendicularZ;
+          } else if (canMoveTo(body.x - perpendicularX, body.z - perpendicularZ)) {
+            body.x -= perpendicularX;
+            body.z -= perpendicularZ;
+          }
+        }
+      }
+    }
+
+    function updateEnemies(deltaTime) {
+      for (const enemy of enemies) {
+        const deltaX = player.x - enemy.x;
+        const deltaZ = player.z - enemy.z;
+        const distance = Math.hypot(deltaX, deltaZ);
+        const stoppingDistance = 1.15;
+        if (distance <= stoppingDistance) continue;
+
+        enemy.yaw = Math.atan2(deltaX, -deltaZ);
+        const distanceToMove = Math.min(enemy.speed * deltaTime, distance - stoppingDistance);
+        moveBody(
+          enemy,
+          (deltaX / distance) * distanceToMove,
+          (deltaZ / distance) * distanceToMove,
+          enemy.yaw,
+          enemy.halfX,
+          enemy.halfY,
+          enemy.halfZ,
+          enemy,
+        );
+      }
+    }
+
+    function updateVertical(deltaTime, jumpRequested) {
+      const previousY = player.centerY;
+      if (jumpRequested && player.jumpsUsed < 2) {
+        player.velocityY = player.jumpsUsed === 0 ? 9.5 : 8.5;
+        player.jumpsUsed += 1;
+      }
+
+      player.velocityY -= 22 * deltaTime;
+      player.centerY += player.velocityY * deltaTime;
+
+      if (player.velocityY <= 0 && player.centerY - playerHalfHeight <= roomBounds.floor) {
+        player.centerY = roomBounds.floor + playerHalfHeight;
+        player.velocityY = 0;
+        player.jumpsUsed = 0;
+      } else {
+        for (const obstacle of obstacles) {
+          if (!overlapsHorizontal(player.x, player.z, obstacle)) continue;
+          const obstacleBottom = obstacle.center[1] - obstacle.half[1];
+          const obstacleTop = obstacle.center[1] + obstacle.half[1];
+          const previousBottom = previousY - playerHalfHeight;
+          const previousTop = previousY + playerHalfHeight;
+          const currentBottom = player.centerY - playerHalfHeight;
+          const currentTop = player.centerY + playerHalfHeight;
+
+          if (
+            player.velocityY < 0 && previousBottom >= obstacleTop
+            && currentBottom <= obstacleTop
+          ) {
+            player.centerY = obstacleTop + playerHalfHeight;
+            player.velocityY = 0;
+            player.jumpsUsed = 0;
+            break;
+          }
+          if (
+            player.velocityY > 0 && previousTop <= obstacleBottom
+            && currentTop >= obstacleBottom
+          ) {
+            player.centerY = obstacleBottom - playerHalfHeight;
+            player.velocityY = 0;
+            break;
+          }
+        }
+      }
+
+      if (player.centerY + playerHalfHeight > roomBounds.ceiling) {
+        player.centerY = roomBounds.ceiling - playerHalfHeight;
+        player.velocityY = 0;
+      }
+    }
+
+    function control(
+      yawDelta,
+      pitchDelta,
+      forwardDistance,
+      strafeDistance,
+      deltaTime = 0,
+      jumpRequested = false,
+    ) {
+      yaw += yawDelta;
+      pitch = Math.max(-1.2, Math.min(1.2, pitch + pitchDelta));
+      updateVertical(deltaTime, jumpRequested);
+      moveBody(
+        player,
+        Math.sin(yaw) * forwardDistance + Math.cos(yaw) * strafeDistance,
+        -Math.cos(yaw) * forwardDistance + Math.sin(yaw) * strafeDistance,
+        yaw,
+        playerHalfWidth,
+        playerHalfHeight,
+        playerHalfWidth,
+      );
+      updateEnemies(deltaTime);
+      eye[0] = player.x;
+      eye[1] = player.centerY + playerEyeOffset;
+      eye[2] = player.z;
+      const horizontalDistance = Math.cos(pitch) * lookDistance;
+      target[0] = eye[0] + Math.sin(yaw) * horizontalDistance;
+      target[1] = eye[1] + Math.sin(pitch) * lookDistance;
+      target[2] = eye[2] - Math.cos(yaw) * horizontalDistance;
+      render();
+    }
+
+    function reset() {
+      player.x = 0;
+      player.z = 8;
+      player.centerY = playerHalfHeight;
+      player.velocityY = 0;
+      player.jumpsUsed = 0;
+      yaw = 0;
+      pitch = 0;
+      for (const enemy of enemies) {
+        enemy.x = enemy.startX;
+        enemy.z = enemy.startZ;
+        enemy.yaw = 0;
+      }
+      eye[0] = player.x;
+      eye[1] = player.centerY + playerEyeOffset;
+      eye[2] = player.z;
+      target[0] = eye[0];
+      target[1] = eye[1];
+      target[2] = eye[2] - 1;
+      render();
+    }
+
+    function turn(yawDelta, pitchDelta) {
+      control(yawDelta, pitchDelta, 0, 0);
+    }
+
+    let activePointerId = null;
+    let previousPointerX = 0;
+    let previousPointerY = 0;
+
+    canvas.addEventListener("pointerdown", (event) => {
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+      activePointerId = event.pointerId;
+      previousPointerX = event.clientX;
+      previousPointerY = event.clientY;
+      canvas.setPointerCapture(event.pointerId);
+    });
+
+    canvas.addEventListener("pointermove", (event) => {
+      if (event.pointerId !== activePointerId) return;
+      const deltaX = event.clientX - previousPointerX;
+      const deltaY = event.clientY - previousPointerY;
+      previousPointerX = event.clientX;
+      previousPointerY = event.clientY;
+      turn(deltaX * 0.006, -deltaY * 0.006);
+    });
+
+    function endPointer(event) {
+      if (event.pointerId === activePointerId) activePointerId = null;
+    }
+
+    canvas.addEventListener("pointerup", endPointer);
+    canvas.addEventListener("pointercancel", endPointer);
+
+    function render() {
+      const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+      const width = Math.max(1, Math.round(canvas.clientWidth * pixelRatio));
+      const height = Math.max(1, Math.round(canvas.clientHeight * pixelRatio));
+      if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+      }
+
+      gl.viewport(0, 0, width, height);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      perspective(projection, Math.PI / 3, width / height, 0.1, 100);
+      lookAt(view, eye, target, [0, 1, 0]);
+      gl.uniformMatrix4fv(projectionLocation, false, projection);
+      gl.uniformMatrix4fv(viewLocation, false, view);
+      gl.bindVertexArray(vertexArray);
+      gl.drawArrays(gl.TRIANGLES, 0, vertices.length / 9);
+
+      const enemyVertices = [];
+      for (const enemy of enemies) {
+        addOrientedBox(
+          enemyVertices,
+          [enemy.x, enemy.centerY, enemy.z],
+          [enemy.halfX, enemy.halfY, enemy.halfZ],
+          enemy.color,
+          enemy.yaw,
+        );
+      }
+      gl.bindVertexArray(enemyVertexArray);
+      gl.bindBuffer(gl.ARRAY_BUFFER, enemyBuffer);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(enemyVertices), gl.DYNAMIC_DRAW);
+      gl.drawArrays(gl.TRIANGLES, 0, enemyVertices.length / 9);
+    }
+
+    window.roomScene = { render, turn, control, reset, setLightingMode, setBrightness };
+    window.addEventListener("resize", render);
+  } catch (error) {
+    showError("The WebGL2 room could not be initialized.", error);
+    window.roomScene = {
+      render() {},
+      turn() {},
+      control() {},
+      reset() {},
+      setLightingMode() {},
+      setBrightness() {},
+    };
+  }
+})();
