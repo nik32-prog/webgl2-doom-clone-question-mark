@@ -97,66 +97,6 @@ button {
   transform: translate(-50%, -50%);
 }
 
-.weapon {
-  position: absolute;
-  z-index: 2;
-  bottom: -27px;
-  left: 50%;
-  width: 120px;
-  height: 180px;
-  filter: drop-shadow(0 2px 5px #000b);
-  pointer-events: none;
-  transform: translateX(-50%);
-}
-
-.weapon span {
-  position: absolute;
-  display: block;
-  border: 2px solid #67594b;
-}
-
-.weapon__muzzle {
-  top: 4px;
-  left: 44px;
-  width: 32px;
-  height: 20px;
-  background: #111;
-}
-
-.weapon__barrel {
-  top: 18px;
-  left: 35px;
-  width: 50px;
-  height: 50px;
-}
-
-.weapon__body {
-  top: 54px;
-  left: 13px;
-  width: 94px;
-  height: 64px;
-  background: linear-gradient(90deg, #211e20, #76634f 48%, #2c2627);
-  clip-path: polygon(15% 0, 85% 0, 100% 24%, 91% 100%, 9% 100%, 0 24%);
-}
-
-.weapon__grip {
-  top: 100px;
-  left: 40px;
-  width: 40px;
-  height: 72px;
-  background: repeating-linear-gradient(0deg, #252124 0 8px, #534439 9px 11px);
-  clip-path: polygon(0 0, 100% 0, 86% 100%, 14% 100%);
-}
-
-.weapon__accent {
-  top: 76px;
-  left: 25px;
-  width: 70px;
-  height: 5px;
-  border: 0;
-  background: #a53d25;
-}
-
 .game-hud {
   position: absolute;
   z-index: 1;
@@ -180,6 +120,11 @@ button {
 .game-controls {
   max-width: min(74vw, 680px);
   color: #c9b9a2;
+  font-size: .65rem;
+}
+
+.weapon-status {
+  color: #f3e7d2;
   font-size: .65rem;
 }
 
@@ -245,8 +190,42 @@ button {
   touch-action: none;
 }
 
+.weapon-switch-button,
+.fire-button {
+  position: absolute;
+  z-index: 2;
+  right: max(22px, env(safe-area-inset-right));
+  min-width: 92px;
+  height: 38px;
+  padding: 0 14px;
+  border: 1px solid #edaa78aa;
+  border-radius: 20px;
+  background: #171010dd;
+  box-shadow: 0 2px 12px #0009;
+  color: #ffe4c1;
+  cursor: pointer;
+  font: inherit;
+  font-size: .65rem;
+  font-weight: 700;
+  letter-spacing: .1em;
+  touch-action: none;
+}
+
+.weapon-switch-button {
+  bottom: max(118px, calc(env(safe-area-inset-bottom) + 96px));
+}
+
+.fire-button {
+  bottom: max(166px, calc(env(safe-area-inset-bottom) + 144px));
+  background: #9c211cdd;
+}
+
 .jump-button:hover,
-.jump-button:focus-visible {
+.jump-button:focus-visible,
+.weapon-switch-button:hover,
+.weapon-switch-button:focus-visible,
+.fire-button:hover,
+.fire-button:focus-visible {
   outline: 2px solid #ffe4c1;
   outline-offset: 3px;
 }

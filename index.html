@@ -26,22 +26,18 @@
         <p class="hint">Use ↑ ↓ to navigate · Enter to select</p>
       </section>
       <section class="game-view" id="game-view" aria-label="Room preview" hidden>
-        <canvas class="scene-canvas" id="scene-canvas" tabindex="0" aria-label="Room rendered in WebGL2. Drag or use the arrow keys to look, and WASD or the movement joystick to move. Press P to pause or Q to return to the main menu."></canvas>
+        <canvas class="scene-canvas" id="scene-canvas" tabindex="0" aria-label="Room rendered in WebGL2. Drag or use the arrow keys to look, WASD or the movement joystick to move, and press E or left-click to fire. Press P to pause or Q to return to the main menu."></canvas>
         <div class="crosshair" aria-hidden="true"></div>
-        <div class="weapon" aria-hidden="true">
-          <span class="weapon__muzzle"></span>
-          <span class="weapon__barrel"></span>
-          <span class="weapon__body"></span>
-          <span class="weapon__grip"></span>
-          <span class="weapon__accent"></span>
-        </div>
         <div class="game-hud">
           <p>ROOM PREVIEW <span>·</span> LIGHTING TEST</p>
-          <p class="game-controls">DRAG / ARROWS LOOK · WASD / STICK MOVE · SPACE JUMP · P PAUSE · Q MENU</p>
+          <p class="game-controls">DRAG / ARROWS LOOK · WASD / STICK MOVE · SPACE JUMP · E / CLICK FIRE · 1/2 WEAPON · P PAUSE · Q MENU</p>
+          <p class="weapon-status" id="weapon-status" aria-live="polite">WEAPON 1: BOLT-ACTION RIFLE</p>
         </div>
         <div class="movement-stick" id="movement-stick" role="group" aria-label="Movement joystick. Drag up to move forward.">
           <span class="movement-stick__thumb" aria-hidden="true"></span>
         </div>
+        <button class="fire-button" id="fire-button" type="button" aria-label="Fire weapon">FIRE</button>
+        <button class="weapon-switch-button" id="weapon-switch-button" type="button" aria-label="Switch weapon">SWITCH</button>
         <button class="jump-button" id="jump-button" type="button">JUMP</button>
         <p class="scene-message" id="scene-message" role="status" hidden></p>
         <section class="pause-menu" id="pause-menu" aria-labelledby="pause-title" hidden>
@@ -62,7 +58,8 @@
       <div class="scanlines" aria-hidden="true"></div>
     </main>
     <script src="audio.js"></script>
-    <script src="scene.js"></script>
-    <script src="main.js"></script>
+    <script src="weapon.js?v=shooting-blood-1"></script>
+    <script src="scene.js?v=shooting-blood-1"></script>
+    <script src="main.js?v=shooting-blood-1"></script>
   </body>
 </html>

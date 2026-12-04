@@ -11,7 +11,10 @@ const brightnessInput = document.querySelector("#light-brightness");
 const brightnessValue = document.querySelector("#brightness-value");
 const resumeButton = document.querySelector("#resume-button");
 const jumpButton = document.querySelector("#jump-button");
+const fireButton = document.querySelector("#fire-button");
+const weaponSwitchButton = document.querySelector("#weapon-switch-button");
 const sceneCanvas = document.querySelector("#scene-canvas");
+const weaponStatus = document.querySelector("#weapon-status");
 
 const screens = {
   start: {
@@ -40,6 +43,29 @@ let joystickPointerId = null;
 let joystickForward = 0;
 let joystickStrafe = 0;
 let jumpQueued = false;
+let selectedWeaponIndex = 0;
+let lastWeaponWheelTime = Number.NEGATIVE_INFINITY;
+
+const weaponNames = ["BOLT-ACTION RIFLE", "MAGIAZ GUN"];
+
+function updateWeaponStatus() {
+  weaponStatus.textContent = `WEAPON ${selectedWeaponIndex + 1}: ${weaponNames[selectedWeaponIndex]}`;
+}
+
+function selectWeapon(index) {
+  if (gameView.hidden || !pauseMenu.hidden) return;
+  selectedWeaponIndex = index;
+  window.roomScene.selectWeapon(index);
+  updateWeaponStatus();
+}
+
+function switchWeapon() {
+  selectWeapon((selectedWeaponIndex + 1) % weaponNames.length);
+}
+
+function fireWeapon() {
+  if (!gameView.hidden && pauseMenu.hidden) window.roomScene.shoot();
+}
 
 function resetJoystick() {
   joystickPointerId = null;
@@ -84,9 +110,52 @@ function endJoystickPointer(event) {
 
 movementStick.addEventListener("pointerup", endJoystickPointer);
 movementStick.addEventListener("pointercancel", endJoystickPointer);
-jumpButton.addEventListener("click", () => {
+function queueJump() {
   if (!gameView.hidden && pauseMenu.hidden) jumpQueued = true;
+}
+
+jumpButton.addEventListener("pointerdown", (event) => {
+  if (event.pointerType === "mouse" && event.button !== 0) return;
+  event.preventDefault();
+  queueJump();
 });
+
+jumpButton.addEventListener("click", (event) => {
+  if (event.detail === 0) queueJump();
+});
+
+weaponSwitchButton.addEventListener("pointerdown", (event) => {
+  if (event.pointerType === "mouse" && event.button !== 0) return;
+  event.preventDefault();
+  switchWeapon();
+});
+
+weaponSwitchButton.addEventListener("click", (event) => {
+  if (event.detail === 0) switchWeapon();
+});
+
+fireButton.addEventListener("pointerdown", (event) => {
+  if (event.pointerType === "mouse" && event.button !== 0) return;
+  event.preventDefault();
+  fireWeapon();
+});
+
+fireButton.addEventListener("click", (event) => {
+  if (event.detail === 0) fireWeapon();
+});
+
+sceneCanvas.addEventListener("click", (event) => {
+  if (event.button === 0 && event.detail > 0 && event.pointerType !== "touch") fireWeapon();
+});
+
+gameView.addEventListener("wheel", (event) => {
+  if (gameView.hidden || !pauseMenu.hidden || event.deltaY === 0) return;
+  event.preventDefault();
+  if (event.timeStamp - lastWeaponWheelTime < 180) return;
+  lastWeaponWheelTime = event.timeStamp;
+  const direction = event.deltaY > 0 ? 1 : -1;
+  selectWeapon((selectedWeaponIndex + direction + weaponNames.length) % weaponNames.length);
+}, { passive: false });
 
 function updateGameControls(time) {
   if (gameView.hidden) {
@@ -265,6 +334,22 @@ document.addEventListener("keydown", (event) => {
   }
   if (!gameView.hidden) {
     if (!pauseMenu.hidden) return;
+    if (key === "e") {
+      event.preventDefault();
+      if (!event.repeat) fireWeapon();
+      return;
+    }
+    const weaponIndex = {
+      Digit1: 0,
+      Numpad1: 0,
+      Digit2: 1,
+      Numpad2: 1,
+    }[event.code] ?? (key === "1" ? 0 : key === "2" ? 1 : undefined);
+    if (weaponIndex !== undefined) {
+      event.preventDefault();
+      if (!event.repeat) selectWeapon(weaponIndex);
+      return;
+    }
     if (event.key === " ") {
       event.preventDefault();
       if (!event.repeat) jumpQueued = true;

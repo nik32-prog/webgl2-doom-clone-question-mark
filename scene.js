@@ -18,6 +18,8 @@
       reset() {},
       setLightingMode() {},
       setBrightness() {},
+      selectWeapon() {},
+      shoot() {},
     };
     return;
   }
@@ -125,10 +127,11 @@
     { center: [0, 1.15, -20], half: [2.1, 1.15, 1.1], color: [0.55, 0.3, 0.52] },
   ];
   const enemies = [
-    { x: -8, z: -15, startX: -8, startZ: -15, centerY: 0.8, halfX: 0.45, halfY: 0.8, halfZ: 0.45, yaw: 0, speed: 1.5, color: [0.82, 0.12, 0.08] },
-    { x: 8, z: -18, startX: 8, startZ: -18, centerY: 0.8, halfX: 0.45, halfY: 0.8, halfZ: 0.45, yaw: 0, speed: 1.35, color: [0.72, 0.18, 0.08] },
-    { x: 0, z: -27, startX: 0, startZ: -27, centerY: 0.8, halfX: 0.45, halfY: 0.8, halfZ: 0.45, yaw: 0, speed: 1.6, color: [0.9, 0.24, 0.08] },
+    { x: -8, z: -15, startX: -8, startZ: -15, centerY: 0.8, halfX: 0.45, halfY: 0.8, halfZ: 0.45, yaw: 0, speed: 1.5, health: 3, alive: true, hitTimer: 0, color: [0.82, 0.12, 0.08] },
+    { x: 8, z: -18, startX: 8, startZ: -18, centerY: 0.8, halfX: 0.45, halfY: 0.8, halfZ: 0.45, yaw: 0, speed: 1.35, health: 3, alive: true, hitTimer: 0, color: [0.72, 0.18, 0.08] },
+    { x: 0, z: -27, startX: 0, startZ: -27, centerY: 0.8, halfX: 0.45, halfY: 0.8, halfZ: 0.45, yaw: 0, speed: 1.6, health: 3, alive: true, hitTimer: 0, color: [0.9, 0.24, 0.08] },
   ];
+  const bloodParticles = [];
 
   function addBox(vertices, center, half, color) {
     const [x, y, z] = center;
@@ -237,6 +240,41 @@
     return vector.map((value) => value / length);
   }
 
+  function rayBoxDistance(origin, direction, center, half, angle = 0) {
+    const cosine = Math.cos(angle);
+    const sine = Math.sin(angle);
+    const offsetX = origin[0] - center[0];
+    const offsetZ = origin[2] - center[2];
+    const localOrigin = [
+      offsetX * cosine - offsetZ * sine,
+      origin[1] - center[1],
+      offsetX * sine + offsetZ * cosine,
+    ];
+    const localDirection = [
+      direction[0] * cosine - direction[2] * sine,
+      direction[1],
+      direction[0] * sine + direction[2] * cosine,
+    ];
+    let near = 0;
+    let far = Number.POSITIVE_INFINITY;
+
+    for (let axis = 0; axis < 3; axis += 1) {
+      if (Math.abs(localDirection[axis]) < 1e-8) {
+        if (Math.abs(localOrigin[axis]) > half[axis]) return null;
+        continue;
+      }
+
+      let first = (-half[axis] - localOrigin[axis]) / localDirection[axis];
+      let second = (half[axis] - localOrigin[axis]) / localDirection[axis];
+      if (first > second) [first, second] = [second, first];
+      near = Math.max(near, first);
+      far = Math.min(far, second);
+      if (near > far) return null;
+    }
+
+    return far < 0 ? null : near;
+  }
+
   function cross(a, b) {
     return [
       a[1] * b[2] - a[2] * b[1],
@@ -332,6 +370,7 @@
     function setLightingMode(mode) {
       const modes = { ambient: 0, point: 1, mixed: 2 };
       if (!Object.hasOwn(modes, mode)) throw new Error(`Unknown lighting mode: ${mode}`);
+      gl.useProgram(program);
       gl.uniform1i(lightingModeLocation, modes[mode]);
       render();
     }
@@ -339,6 +378,7 @@
     function setBrightness(value) {
       const brightness = Number(value);
       if (!Number.isFinite(brightness)) throw new Error("Brightness must be a finite number.");
+      gl.useProgram(program);
       gl.uniform1f(brightnessLocation, Math.max(0.6, Math.min(1.8, brightness)));
       render();
     }
@@ -400,6 +440,7 @@
       if (obstacles.some(overlapsBody)) return false;
 
       for (const enemy of enemies) {
+        if (!enemy.alive) continue;
         if (enemy === movingEnemy) continue;
         const enemyBox = {
           center: [enemy.x, enemy.centerY, enemy.z],
@@ -462,6 +503,8 @@
 
     function updateEnemies(deltaTime) {
       for (const enemy of enemies) {
+        if (!enemy.alive) continue;
+        enemy.hitTimer = Math.max(0, enemy.hitTimer - deltaTime);
         const deltaX = player.x - enemy.x;
         const deltaZ = player.z - enemy.z;
         const distance = Math.hypot(deltaX, deltaZ);
@@ -480,6 +523,44 @@
           enemy.halfZ,
           enemy,
         );
+      }
+    }
+
+    function spawnBlood(position) {
+      for (let index = 0; index < 14; index += 1) {
+        const angle = Math.random() * Math.PI * 2;
+        const speed = 1.2 + Math.random() * 2.2;
+        bloodParticles.push({
+          position: [...position],
+          velocity: [
+            Math.cos(angle) * speed,
+            1.2 + Math.random() * 2.2,
+            Math.sin(angle) * speed,
+          ],
+          life: 0.45 + Math.random() * 0.35,
+          size: 0.035 + Math.random() * 0.045,
+          color: [
+            0.62 + Math.random() * 0.38,
+            0.008 + Math.random() * 0.035,
+            0.015 + Math.random() * 0.035,
+          ],
+        });
+      }
+    }
+
+    function updateBloodParticles(deltaTime) {
+      for (let index = bloodParticles.length - 1; index >= 0; index -= 1) {
+        const particle = bloodParticles[index];
+        particle.life -= deltaTime;
+        if (particle.life <= 0) {
+          bloodParticles.splice(index, 1);
+          continue;
+        }
+
+        particle.velocity[1] -= 5.5 * deltaTime;
+        for (let axis = 0; axis < 3; axis += 1) {
+          particle.position[axis] += particle.velocity[axis] * deltaTime;
+        }
       }
     }
 
@@ -554,6 +635,7 @@
         playerHalfWidth,
       );
       updateEnemies(deltaTime);
+      updateBloodParticles(deltaTime);
       eye[0] = player.x;
       eye[1] = player.centerY + playerEyeOffset;
       eye[2] = player.z;
@@ -562,6 +644,47 @@
       target[1] = eye[1] + Math.sin(pitch) * lookDistance;
       target[2] = eye[2] - Math.cos(yaw) * horizontalDistance;
       render();
+    }
+
+    function shoot() {
+      const direction = normalize([
+        target[0] - eye[0],
+        target[1] - eye[1],
+        target[2] - eye[2],
+      ]);
+      let hitEnemy = null;
+      let hitDistance = Number.POSITIVE_INFINITY;
+
+      for (const enemy of enemies) {
+        if (!enemy.alive) continue;
+        const distance = rayBoxDistance(
+          eye,
+          direction,
+          [enemy.x, enemy.centerY, enemy.z],
+          [enemy.halfX, enemy.halfY, enemy.halfZ],
+          enemy.yaw,
+        );
+        if (distance !== null && distance < hitDistance) {
+          hitEnemy = enemy;
+          hitDistance = distance;
+        }
+      }
+
+      const obstacleDistance = Math.min(...obstacles.map((obstacle) => (
+        rayBoxDistance(eye, direction, obstacle.center, obstacle.half, obstacle.angle) ?? Number.POSITIVE_INFINITY
+      )));
+      if (!hitEnemy || hitDistance >= obstacleDistance) return false;
+
+      hitEnemy.health -= 1;
+      hitEnemy.hitTimer = 0.18;
+      spawnBlood([
+        eye[0] + direction[0] * hitDistance,
+        eye[1] + direction[1] * hitDistance,
+        eye[2] + direction[2] * hitDistance,
+      ]);
+      if (hitEnemy.health <= 0) hitEnemy.alive = false;
+      render();
+      return true;
     }
 
     function reset() {
@@ -576,7 +699,11 @@
         enemy.x = enemy.startX;
         enemy.z = enemy.startZ;
         enemy.yaw = 0;
+        enemy.health = 3;
+        enemy.alive = true;
+        enemy.hitTimer = 0;
       }
+      bloodParticles.length = 0;
       eye[0] = player.x;
       eye[1] = player.centerY + playerEyeOffset;
       eye[2] = player.z;
@@ -618,6 +745,18 @@
     canvas.addEventListener("pointerup", endPointer);
     canvas.addEventListener("pointercancel", endPointer);
 
+    let weaponRenderer = null;
+    let selectedWeapon = 0;
+
+    function selectWeapon(index) {
+      if (!Number.isInteger(index) || index < 0 || index > 1) {
+        throw new RangeError(`Unknown weapon selection: ${index}`);
+      }
+      selectedWeapon = index;
+      weaponRenderer?.select(index);
+      render();
+    }
+
     function render() {
       const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
       const width = Math.max(1, Math.round(canvas.clientWidth * pixelRatio));
@@ -629,6 +768,7 @@
 
       gl.viewport(0, 0, width, height);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.useProgram(program);
       perspective(projection, Math.PI / 3, width / height, 0.1, 100);
       lookAt(view, eye, target, [0, 1, 0]);
       gl.uniformMatrix4fv(projectionLocation, false, projection);
@@ -638,22 +778,39 @@
 
       const enemyVertices = [];
       for (const enemy of enemies) {
+        if (!enemy.alive) continue;
         addOrientedBox(
           enemyVertices,
           [enemy.x, enemy.centerY, enemy.z],
           [enemy.halfX, enemy.halfY, enemy.halfZ],
-          enemy.color,
+          enemy.hitTimer > 0 ? [1, 0.72, 0.72] : enemy.color,
           enemy.yaw,
+        );
+      }
+      for (const particle of bloodParticles) {
+        addBox(
+          enemyVertices,
+          particle.position,
+          [particle.size, particle.size, particle.size],
+          particle.color,
         );
       }
       gl.bindVertexArray(enemyVertexArray);
       gl.bindBuffer(gl.ARRAY_BUFFER, enemyBuffer);
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(enemyVertices), gl.DYNAMIC_DRAW);
       gl.drawArrays(gl.TRIANGLES, 0, enemyVertices.length / 9);
+      weaponRenderer?.render(projection);
     }
 
-    window.roomScene = { render, turn, control, reset, setLightingMode, setBrightness };
+    window.roomScene = { render, turn, control, reset, setLightingMode, setBrightness, selectWeapon, shoot };
     window.addEventListener("resize", render);
+    window.createWeaponRenderer(gl).then((renderer) => {
+      weaponRenderer = renderer;
+      weaponRenderer.select(selectedWeapon);
+      render();
+    }).catch((error) => {
+      showError("The weapon model could not be loaded.", error);
+    });
   } catch (error) {
     showError("The WebGL2 room could not be initialized.", error);
     window.roomScene = {
@@ -663,6 +820,8 @@
       reset() {},
       setLightingMode() {},
       setBrightness() {},
+      selectWeapon() {},
+      shoot() {},
     };
   }
 })();
