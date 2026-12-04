@@ -333,7 +333,13 @@
       interleaved.set(normals.slice(index * 3, index * 3 + 3), index * 8 + 3);
       interleaved.set(texCoords.slice(index * 2, index * 2 + 2), index * 8 + 6);
     }
-    return { center, vertices: interleaved, indices: new Uint32Array(indices), draws };
+    return {
+      center,
+      size: minimum.map((value, axis) => maximum[axis] - value),
+      vertices: interleaved,
+      indices: new Uint32Array(indices),
+      draws,
+    };
   }
 
   async function createTexture(gl, document, binary, textureInfo) {
@@ -379,7 +385,7 @@
   const weaponAssets = [
     {
       url: "props/guns/bolt_action_rifle_7_62.glb",
-      translation: [0.22, -0.22, -0.7],
+      translation: [0.22, -0.22, -0.58],
       pitch: 18,
       yaw: 110,
       scale: 0.92,
@@ -394,6 +400,15 @@
       excludedNodes: [],
     },
   ];
+
+  const enemyAsset = {
+    url: "props/enemies/quaternius-demon.glb",
+    translation: [0, 0, 0],
+    pitch: 0,
+    yaw: 0,
+    scale: 1,
+    excludedNodes: [],
+  };
 
   async function loadWeapon(gl, asset, program, uniforms) {
     const { json, binary } = await readGlb(asset.url);
@@ -444,10 +459,12 @@
     );
 
     return {
-      draw(projection) {
+      center: geometry.center,
+      size: geometry.size,
+      draw(projection, modelViewTransform = modelView) {
         gl.bindVertexArray(vertexArray);
         gl.uniformMatrix4fv(uniforms.projection, false, projection);
-        gl.uniformMatrix4fv(uniforms.modelView, false, modelView);
+        gl.uniformMatrix4fv(uniforms.modelView, false, modelViewTransform);
         for (const drawCall of geometry.draws) {
           const material = materials[drawCall.materialIndex];
           gl.bindTexture(gl.TEXTURE_2D, material.texture);
@@ -458,7 +475,7 @@
     };
   }
 
-  window.createWeaponRenderer = async (gl) => {
+  window.createWeaponRenderer = async (gl, onEnemyModelError) => {
     const program = createProgram(gl);
     const uniforms = {
       projection: gl.getUniformLocation(program, "uProjection"),
@@ -471,6 +488,13 @@
     const weapons = await Promise.all(
       weaponAssets.map((asset) => loadWeapon(gl, asset, program, uniforms)),
     );
+    let demon = null;
+    try {
+      demon = await loadWeapon(gl, enemyAsset, program, uniforms);
+    } catch (error) {
+      if (onEnemyModelError) onEnemyModelError(error);
+      else console.error("Could not load the demon model; using block enemies instead.", error);
+    }
     let selectedIndex = 0;
 
     return {
@@ -479,6 +503,30 @@
           throw new RangeError(`Unknown weapon selection: ${index}`);
         }
         selectedIndex = index;
+      },
+      renderEnemies(projection, view, enemies) {
+        if (!demon) return false;
+        gl.useProgram(program);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.enable(gl.DEPTH_TEST);
+        gl.depthFunc(gl.LESS);
+        gl.depthMask(true);
+        for (const enemy of enemies) {
+          if (!enemy.alive) continue;
+          const scale = (enemy.halfY * 2) / demon.size[1];
+          const model = multiplyMatrices(
+            translationMatrix(enemy.x, enemy.centerY, enemy.z),
+            multiplyMatrices(
+              rotationYMatrix(enemy.yaw),
+              multiplyMatrices(
+                scaleMatrix(scale),
+                translationMatrix(...demon.center.map((value) => -value)),
+              ),
+            ),
+          );
+          demon.draw(projection, multiplyMatrices(view, model));
+        }
+        return true;
       },
       render(projection) {
         gl.clear(gl.DEPTH_BUFFER_BIT);

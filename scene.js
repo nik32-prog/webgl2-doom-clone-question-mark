@@ -127,11 +127,12 @@
     { center: [0, 1.15, -20], half: [2.1, 1.15, 1.1], color: [0.55, 0.3, 0.52] },
   ];
   const enemies = [
-    { x: -8, z: -15, startX: -8, startZ: -15, centerY: 0.8, halfX: 0.45, halfY: 0.8, halfZ: 0.45, yaw: 0, speed: 1.5, health: 3, alive: true, hitTimer: 0, color: [0.82, 0.12, 0.08] },
-    { x: 8, z: -18, startX: 8, startZ: -18, centerY: 0.8, halfX: 0.45, halfY: 0.8, halfZ: 0.45, yaw: 0, speed: 1.35, health: 3, alive: true, hitTimer: 0, color: [0.72, 0.18, 0.08] },
-    { x: 0, z: -27, startX: 0, startZ: -27, centerY: 0.8, halfX: 0.45, halfY: 0.8, halfZ: 0.45, yaw: 0, speed: 1.6, health: 3, alive: true, hitTimer: 0, color: [0.9, 0.24, 0.08] },
+    { x: -8, z: -15, startX: -8, startZ: -15, centerY: 0.8, halfX: 1.2, halfY: 0.8, halfZ: 0.6, yaw: 0, speed: 1.5, health: 3, alive: true, hitTimer: 0, color: [0.82, 0.12, 0.08] },
+    { x: 8, z: -18, startX: 8, startZ: -18, centerY: 0.8, halfX: 1.2, halfY: 0.8, halfZ: 0.6, yaw: 0, speed: 1.35, health: 3, alive: true, hitTimer: 0, color: [0.72, 0.18, 0.08] },
+    { x: 0, z: -27, startX: 0, startZ: -27, centerY: 0.8, halfX: 1.2, halfY: 0.8, halfZ: 0.6, yaw: 0, speed: 1.6, health: 3, alive: true, hitTimer: 0, color: [0.9, 0.24, 0.08] },
   ];
   const bloodParticles = [];
+  const bullets = [];
 
   function addBox(vertices, center, half, color) {
     const [x, y, z] = center;
@@ -548,6 +549,66 @@
       }
     }
 
+    function damageEnemy(enemy, position) {
+      enemy.health -= 1;
+      enemy.hitTimer = 0.18;
+      spawnBlood(position);
+      if (enemy.health <= 0) enemy.alive = false;
+    }
+
+    function updateBullets(deltaTime) {
+      for (let index = bullets.length - 1; index >= 0; index -= 1) {
+        const bullet = bullets[index];
+        const travelDistance = Math.min(bullet.speed * deltaTime, bullet.maxDistance - bullet.distance);
+        const previousPosition = bullet.position;
+        const nextPosition = previousPosition.map(
+          (value, axis) => value + bullet.direction[axis] * travelDistance,
+        );
+        let hitEnemy = null;
+        let hitDistance = Number.POSITIVE_INFINITY;
+
+        for (const enemy of enemies) {
+          if (!enemy.alive) continue;
+          const distance = rayBoxDistance(
+            previousPosition,
+            bullet.direction,
+            [enemy.x, enemy.centerY, enemy.z],
+            [
+              enemy.halfX + bullet.size,
+              enemy.halfY + bullet.size,
+              enemy.halfZ + bullet.size,
+            ],
+            enemy.yaw,
+          );
+          if (distance !== null && distance <= travelDistance && distance < hitDistance) {
+            hitEnemy = enemy;
+            hitDistance = distance;
+          }
+        }
+
+        const obstacleDistance = Math.min(...obstacles.map((obstacle) => (
+          rayBoxDistance(previousPosition, bullet.direction, obstacle.center, obstacle.half, obstacle.angle)
+          ?? Number.POSITIVE_INFINITY
+        )));
+        if (hitEnemy && hitDistance < obstacleDistance) {
+          const impact = previousPosition.map(
+            (value, axis) => value + bullet.direction[axis] * hitDistance,
+          );
+          damageEnemy(hitEnemy, impact);
+          bullets.splice(index, 1);
+          continue;
+        }
+        if (obstacleDistance <= travelDistance) {
+          bullets.splice(index, 1);
+          continue;
+        }
+
+        bullet.position = nextPosition;
+        bullet.distance += travelDistance;
+        if (bullet.distance >= bullet.maxDistance) bullets.splice(index, 1);
+      }
+    }
+
     function updateBloodParticles(deltaTime) {
       for (let index = bloodParticles.length - 1; index >= 0; index -= 1) {
         const particle = bloodParticles[index];
@@ -635,6 +696,7 @@
         playerHalfWidth,
       );
       updateEnemies(deltaTime);
+      updateBullets(deltaTime);
       updateBloodParticles(deltaTime);
       eye[0] = player.x;
       eye[1] = player.centerY + playerEyeOffset;
@@ -652,37 +714,15 @@
         target[1] - eye[1],
         target[2] - eye[2],
       ]);
-      let hitEnemy = null;
-      let hitDistance = Number.POSITIVE_INFINITY;
-
-      for (const enemy of enemies) {
-        if (!enemy.alive) continue;
-        const distance = rayBoxDistance(
-          eye,
-          direction,
-          [enemy.x, enemy.centerY, enemy.z],
-          [enemy.halfX, enemy.halfY, enemy.halfZ],
-          enemy.yaw,
-        );
-        if (distance !== null && distance < hitDistance) {
-          hitEnemy = enemy;
-          hitDistance = distance;
-        }
-      }
-
-      const obstacleDistance = Math.min(...obstacles.map((obstacle) => (
-        rayBoxDistance(eye, direction, obstacle.center, obstacle.half, obstacle.angle) ?? Number.POSITIVE_INFINITY
-      )));
-      if (!hitEnemy || hitDistance >= obstacleDistance) return false;
-
-      hitEnemy.health -= 1;
-      hitEnemy.hitTimer = 0.18;
-      spawnBlood([
-        eye[0] + direction[0] * hitDistance,
-        eye[1] + direction[1] * hitDistance,
-        eye[2] + direction[2] * hitDistance,
-      ]);
-      if (hitEnemy.health <= 0) hitEnemy.alive = false;
+      const position = eye.map((value, axis) => value + direction[axis] * 0.65);
+      bullets.push({
+        position,
+        direction,
+        speed: 48,
+        distance: 0,
+        maxDistance: 45,
+        size: 0.045,
+      });
       render();
       return true;
     }
@@ -704,6 +744,7 @@
         enemy.hitTimer = 0;
       }
       bloodParticles.length = 0;
+      bullets.length = 0;
       eye[0] = player.x;
       eye[1] = player.centerY + playerEyeOffset;
       eye[2] = player.z;
@@ -777,15 +818,18 @@
       gl.drawArrays(gl.TRIANGLES, 0, vertices.length / 9);
 
       const enemyVertices = [];
-      for (const enemy of enemies) {
-        if (!enemy.alive) continue;
-        addOrientedBox(
-          enemyVertices,
-          [enemy.x, enemy.centerY, enemy.z],
-          [enemy.halfX, enemy.halfY, enemy.halfZ],
-          enemy.hitTimer > 0 ? [1, 0.72, 0.72] : enemy.color,
-          enemy.yaw,
-        );
+      const demonModelsRendered = weaponRenderer?.renderEnemies(projection, view, enemies) ?? false;
+      if (!demonModelsRendered) {
+        for (const enemy of enemies) {
+          if (!enemy.alive) continue;
+          addOrientedBox(
+            enemyVertices,
+            [enemy.x, enemy.centerY, enemy.z],
+            [enemy.halfX, enemy.halfY, enemy.halfZ],
+            enemy.hitTimer > 0 ? [1, 0.72, 0.72] : enemy.color,
+            enemy.yaw,
+          );
+        }
       }
       for (const particle of bloodParticles) {
         addBox(
@@ -795,6 +839,17 @@
           particle.color,
         );
       }
+      for (const bullet of bullets) {
+        addBox(
+          enemyVertices,
+          bullet.position,
+          [bullet.size, bullet.size, bullet.size],
+          [1, 0.62, 0.12],
+        );
+      }
+      gl.useProgram(program);
+      gl.uniformMatrix4fv(projectionLocation, false, projection);
+      gl.uniformMatrix4fv(viewLocation, false, view);
       gl.bindVertexArray(enemyVertexArray);
       gl.bindBuffer(gl.ARRAY_BUFFER, enemyBuffer);
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(enemyVertices), gl.DYNAMIC_DRAW);
@@ -804,7 +859,9 @@
 
     window.roomScene = { render, turn, control, reset, setLightingMode, setBrightness, selectWeapon, shoot };
     window.addEventListener("resize", render);
-    window.createWeaponRenderer(gl).then((renderer) => {
+    window.createWeaponRenderer(gl, (error) => {
+      showError("The demon model could not be loaded; block enemies are shown instead.", error);
+    }).then((renderer) => {
       weaponRenderer = renderer;
       weaponRenderer.select(selectedWeapon);
       render();
