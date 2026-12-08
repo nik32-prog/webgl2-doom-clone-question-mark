@@ -17,7 +17,6 @@
       control() {},
       reset() {},
       setLightingMode() {},
-      setBrightness() {},
       selectWeapon() {},
       shoot() {},
     };
@@ -57,11 +56,10 @@
     in float vTextured;
     uniform vec3 uSkyAmbient;
     uniform vec3 uGroundAmbient;
-    uniform vec3 uLightPositions[2];
-    uniform vec3 uLightColors[2];
+    uniform vec3 uLightPositions[6];
+    uniform vec3 uLightColors[6];
     uniform vec3 uCameraPosition;
     uniform int uLightingMode;
-    uniform float uBrightness;
     uniform sampler2D uDiffuseTexture;
     uniform sampler2D uDisplacementTexture;
     uniform sampler2D uNormalTexture;
@@ -77,7 +75,8 @@
       float roughness = 1.0;
       float metallic = 0.0;
       if (vTextured > 1.5) {
-        albedo *= texture(uWallDiffuseTexture, vTextureCoord).rgb;
+        vec3 wallAlbedo = texture(uWallDiffuseTexture, vTextureCoord).rgb;
+        albedo *= pow(wallAlbedo, vec3(0.72)) * 1.15;
         vec3 arm = texture(uWallArmTexture, vTextureCoord).rgb;
         roughness = arm.g;
         metallic = arm.b;
@@ -171,7 +170,7 @@
       roughness = mix(clamp(roughness, 0.04, 1.0), 0.12, 0.75);
       vec3 specularColor = mix(vec3(0.04), albedo, metallic);
 
-      for (int i = 0; i < 2; i++) {
+      for (int i = 0; i < 6; i++) {
         vec3 toLight = uLightPositions[i] - vWorldPosition;
         float distanceToLight = length(toLight);
         vec3 lightDirection = normalize(toLight);
@@ -189,7 +188,7 @@
       vec3 lighting = vec3(0.12) + pointLighting;
       if (uLightingMode != 1) lighting += ambient;
       if (uLightingMode == 0) lighting = ambient;
-      outColor = vec4(albedo * lighting * uBrightness, 1.0);
+      outColor = vec4(albedo * lighting, 1.0);
     }
   `;
 
@@ -340,17 +339,29 @@
     addQuad(vertices, [
       [left, floor, front], [left, floor, back],
       [left, ceiling, back], [left, ceiling, front],
-    ], [1, 0, 0], [0.62, 0.16, 0.12]);
+    ], [1, 0, 0], [1, 1, 1], [
+      [0, 0], [(front - back) * 0.25, 0],
+      [(front - back) * 0.25, (ceiling - floor) * 0.25],
+      [0, (ceiling - floor) * 0.25],
+    ], 2);
 
     addQuad(vertices, [
       [right, floor, back], [right, floor, front],
       [right, ceiling, front], [right, ceiling, back],
-    ], [-1, 0, 0], [0.10, 0.42, 0.46]);
+    ], [-1, 0, 0], [1, 1, 1], [
+      [0, 0], [(front - back) * 0.25, 0],
+      [(front - back) * 0.25, (ceiling - floor) * 0.25],
+      [0, (ceiling - floor) * 0.25],
+    ], 2);
 
     addQuad(vertices, [
       [left, floor, back], [right, floor, back],
       [right, ceiling, back], [left, ceiling, back],
-    ], [0, 0, 1], [0.68, 0.36, 0.12]);
+    ], [0, 0, 1], [1, 1, 1], [
+      [0, 0], [(right - left) * 0.25, 0],
+      [(right - left) * 0.25, (ceiling - floor) * 0.25],
+      [0, (ceiling - floor) * 0.25],
+    ], 2);
 
     const floorSections = [
       [front, rampEdges[0]],
@@ -367,15 +378,11 @@
         [left, frontHeight, sectionFront], [right, frontHeight, sectionFront],
         [right, backHeight, sectionBack], [left, backHeight, sectionBack],
       ], normal, [0.9, 0.9, 0.9], [
-        [0, 0], [right - left, 0],
-        [right - left, sectionFront - sectionBack], [0, sectionFront - sectionBack],
+        [0, 0], [(right - left) * 0.25, 0],
+        [(right - left) * 0.25, (sectionFront - sectionBack) * 0.25],
+        [0, (sectionFront - sectionBack) * 0.25],
       ]);
     }
-
-    addQuad(vertices, [
-      [left, ceiling, back], [right, ceiling, back],
-      [right, ceiling, front], [left, ceiling, front],
-    ], [0, -1, 0], [0.38, 0.34, 0.34]);
 
     return new Float32Array(vertices);
   }
@@ -501,7 +508,6 @@
     const projectionLocation = gl.getUniformLocation(program, "uProjection");
     const viewLocation = gl.getUniformLocation(program, "uView");
     const lightingModeLocation = gl.getUniformLocation(program, "uLightingMode");
-    const brightnessLocation = gl.getUniformLocation(program, "uBrightness");
     gl.uniform3f(gl.getUniformLocation(program, "uSkyAmbient"), 0.95, 0.87, 0.78);
     gl.uniform3f(gl.getUniformLocation(program, "uGroundAmbient"), 0.43, 0.41, 0.48);
     const cameraPositionLocation = gl.getUniformLocation(program, "uCameraPosition");
@@ -509,8 +515,14 @@
     const displacementTexture = gl.createTexture();
     const normalTexture = gl.createTexture();
     const roughnessTexture = gl.createTexture();
-    if (!diffuseTexture || !displacementTexture || !normalTexture || !roughnessTexture) {
-      throw new Error("Could not allocate block material textures.");
+    const wallDiffuseTexture = gl.createTexture();
+    const wallNormalTexture = gl.createTexture();
+    const wallArmTexture = gl.createTexture();
+    if (
+      !diffuseTexture || !displacementTexture || !normalTexture || !roughnessTexture
+      || !wallDiffuseTexture || !wallNormalTexture || !wallArmTexture
+    ) {
+      throw new Error("Could not allocate room material textures.");
     }
 
     function initializeTexture(texture, initialPixel) {
@@ -537,21 +549,34 @@
     initializeTexture(displacementTexture, [128, 128, 128, 255]);
     initializeTexture(normalTexture, [128, 128, 255, 255]);
     initializeTexture(roughnessTexture, [255, 255, 255, 255]);
+    initializeTexture(wallDiffuseTexture, [255, 255, 255, 255]);
+    initializeTexture(wallNormalTexture, [128, 128, 255, 255]);
+    initializeTexture(wallArmTexture, [255, 255, 0, 255]);
     gl.useProgram(program);
     gl.uniform1i(gl.getUniformLocation(program, "uDiffuseTexture"), 0);
     gl.uniform1i(gl.getUniformLocation(program, "uDisplacementTexture"), 1);
     gl.uniform1i(gl.getUniformLocation(program, "uNormalTexture"), 2);
     gl.uniform1i(gl.getUniformLocation(program, "uRoughnessTexture"), 3);
+    gl.uniform1i(gl.getUniformLocation(program, "uWallDiffuseTexture"), 4);
+    gl.uniform1i(gl.getUniformLocation(program, "uWallNormalTexture"), 5);
+    gl.uniform1i(gl.getUniformLocation(program, "uWallArmTexture"), 6);
     gl.uniform3fv(gl.getUniformLocation(program, "uLightPositions[0]"), new Float32Array([
-      -3, 3.5, -2.5,
-      3, 3.5, -6,
+      -3, 5, -2.5,
+      3, 5, -6,
+      -10, 6, -8,
+      10, 6, -14,
+      -10, 6, -23,
+      10, 6, -27,
     ]));
     gl.uniform3fv(gl.getUniformLocation(program, "uLightColors[0]"), new Float32Array([
-      1.0, 0.34, 0.14,
-      0.18, 0.48, 1.0,
+      1.7, 0.52, 0.22,
+      0.3, 0.78, 1.5,
+      1.6, 0.5, 0.18,
+      0.28, 0.72, 1.55,
+      1.7, 0.48, 0.18,
+      0.3, 0.7, 1.5,
     ]));
     gl.uniform1i(lightingModeLocation, 2);
-    gl.uniform1f(brightnessLocation, 1.2);
     gl.enable(gl.DEPTH_TEST);
     gl.clearColor(0.035, 0.025, 0.04, 1);
 
@@ -569,14 +594,6 @@
       if (!Object.hasOwn(modes, mode)) throw new Error(`Unknown lighting mode: ${mode}`);
       gl.useProgram(program);
       gl.uniform1i(lightingModeLocation, modes[mode]);
-      render();
-    }
-
-    function setBrightness(value) {
-      const brightness = Number(value);
-      if (!Number.isFinite(brightness)) throw new Error("Brightness must be a finite number.");
-      gl.useProgram(program);
-      gl.uniform1f(brightnessLocation, Math.max(0.6, Math.min(1.8, brightness)));
       render();
     }
 
@@ -801,6 +818,19 @@
       if (enemy.health <= 0) enemy.alive = false;
     }
 
+    function isHeadshot(enemy, position) {
+      const offsetX = position[0] - enemy.x;
+      const offsetZ = position[2] - enemy.z;
+      const cosine = Math.cos(enemy.yaw);
+      const sine = Math.sin(enemy.yaw);
+      const localX = offsetX * cosine - offsetZ * sine;
+      const localY = position[1] - enemy.centerY;
+      const localZ = offsetX * sine + offsetZ * cosine;
+      return localY >= enemy.halfY * 0.35
+        && Math.abs(localX) <= enemy.halfX * 0.55
+        && Math.abs(localZ) <= enemy.halfZ * 0.75;
+    }
+
     function updateBullets(deltaTime) {
       for (let index = bullets.length - 1; index >= 0; index -= 1) {
         const bullet = bullets[index];
@@ -835,7 +865,8 @@
           const impact = previousPosition.map(
             (value, axis) => value + bullet.direction[axis] * hitDistance,
           );
-          damageEnemy(hitEnemy, impact, bullet.damage);
+          const headshot = isHeadshot(hitEnemy, impact);
+          damageEnemy(hitEnemy, impact, bullet.damage * (headshot ? 2 : 1));
           bullets.splice(index, 1);
           continue;
         }
@@ -922,7 +953,13 @@
       render();
     }
 
+    let lastShotTime = Number.NEGATIVE_INFINITY;
+    const shotCooldown = 0.25;
+
     function shoot(damage = 1) {
+      const now = performance.now() / 1000;
+      if (now - lastShotTime < shotCooldown) return false;
+      lastShotTime = now;
       const direction = normalize([
         target[0] - eye[0],
         target[1] - eye[1],
@@ -950,6 +987,7 @@
       player.jumpsUsed = 0;
       yaw = 0;
       pitch = 0;
+      lastShotTime = Number.NEGATIVE_INFINITY;
       enemies.length = initialEnemyCount;
       enemySpawnElapsed = 0;
       for (const enemy of enemies) {
@@ -1042,6 +1080,12 @@
       gl.bindTexture(gl.TEXTURE_2D, normalTexture);
       gl.activeTexture(gl.TEXTURE3);
       gl.bindTexture(gl.TEXTURE_2D, roughnessTexture);
+      gl.activeTexture(gl.TEXTURE4);
+      gl.bindTexture(gl.TEXTURE_2D, wallDiffuseTexture);
+      gl.activeTexture(gl.TEXTURE5);
+      gl.bindTexture(gl.TEXTURE_2D, wallNormalTexture);
+      gl.activeTexture(gl.TEXTURE6);
+      gl.bindTexture(gl.TEXTURE_2D, wallArmTexture);
       gl.drawArrays(gl.TRIANGLES, 0, vertices.length / 12);
 
       const enemyVertices = [];
@@ -1101,20 +1145,23 @@
           gl.generateMipmap(gl.TEXTURE_2D);
           resolve();
         };
-        image.onerror = () => reject(new Error(`Could not load block material: ${path}`));
+        image.onerror = () => reject(new Error(`Could not load room material: ${path}`));
         image.src = path;
       });
     }
 
-    window.roomScene = { render, turn, control, reset, setLightingMode, setBrightness, selectWeapon, shoot };
+    window.roomScene = { render, turn, control, reset, setLightingMode, selectWeapon, shoot };
     window.addEventListener("resize", render);
     Promise.all([
       loadMaterialTexture(diffuseTexture, "img/forest_ground_04_diff_1k.jpg", gl.SRGB8_ALPHA8),
       loadMaterialTexture(displacementTexture, "img/forest_ground_04_disp_1k.png", gl.RGBA8),
       loadMaterialTexture(normalTexture, "img/forest_ground_04_nor_gl_1k.png", gl.RGBA8),
       loadMaterialTexture(roughnessTexture, "img/forest_ground_04_rough_1k.png", gl.RGBA8),
+      loadMaterialTexture(wallDiffuseTexture, "img/dark_rock_diff_1k.jpg", gl.SRGB8_ALPHA8),
+      loadMaterialTexture(wallNormalTexture, "img/dark_rock_nor_gl_1k.jpg", gl.RGBA8),
+      loadMaterialTexture(wallArmTexture, "img/dark_rock_arm_1k.jpg", gl.RGBA8),
     ]).then(render).catch((error) => {
-      showError("The block material images could not be loaded.", error);
+      showError("The room material images could not be loaded.", error);
     });
     window.createWeaponRenderer(gl, (error) => {
       showError("The demon model could not be loaded; block enemies are shown instead.", error);
@@ -1133,7 +1180,6 @@
       control() {},
       reset() {},
       setLightingMode() {},
-      setBrightness() {},
       selectWeapon() {},
       shoot() {},
     };

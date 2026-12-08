@@ -7,8 +7,6 @@ const movementStick = document.querySelector("#movement-stick");
 const movementStickThumb = movementStick.querySelector(".movement-stick__thumb");
 const pauseMenu = document.querySelector("#pause-menu");
 const lightingMode = document.querySelector("#lighting-mode");
-const brightnessInput = document.querySelector("#light-brightness");
-const brightnessValue = document.querySelector("#brightness-value");
 const resumeButton = document.querySelector("#resume-button");
 const jumpButton = document.querySelector("#jump-button");
 const fireButton = document.querySelector("#fire-button");
@@ -291,12 +289,6 @@ resumeButton.addEventListener("click", resumeGame);
 
 lightingMode.addEventListener("change", () => {
   window.roomScene.setLightingMode(lightingMode.value);
-});
-
-brightnessInput.addEventListener("input", () => {
-  const brightness = Number(brightnessInput.value);
-  brightnessValue.value = `${brightness.toFixed(1)}×`;
-  window.roomScene.setBrightness(brightness);
 });
 
 audioButton.addEventListener("click", () => {
