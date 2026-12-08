@@ -47,6 +47,7 @@ let selectedWeaponIndex = 0;
 let lastWeaponWheelTime = Number.NEGATIVE_INFINITY;
 
 const weaponNames = ["BOLT-ACTION RIFLE", "MAGIAZ GUN"];
+const weaponDamage = [2, 1];
 
 function updateWeaponStatus() {
   weaponStatus.textContent = `WEAPON ${selectedWeaponIndex + 1}: ${weaponNames[selectedWeaponIndex]}`;
@@ -64,7 +65,9 @@ function switchWeapon() {
 }
 
 function fireWeapon() {
-  if (!gameView.hidden && pauseMenu.hidden) window.roomScene.shoot();
+  if (!gameView.hidden && pauseMenu.hidden) {
+    window.roomScene.shoot(weaponDamage[selectedWeaponIndex]);
+  }
 }
 
 function resetJoystick() {

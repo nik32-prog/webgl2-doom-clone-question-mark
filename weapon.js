@@ -402,7 +402,7 @@
   ];
 
   const enemyAsset = {
-    url: "props/enemies/quaternius-demon.glb",
+    url: "props/enemies/night-demon.glb",
     translation: [0, 0, 0],
     pitch: 0,
     yaw: 0,

@@ -10,6 +10,6 @@ Trying to make a DOOM-inspired game in WebGL2.
 - Press Space, or tap **JUMP**, to jump; press again in midair to double-jump.
 - Press **P** to pause/resume or **Q** to return to the main menu.
 
-Block enemies chase the player.
+Night Demon enemies chase the player, with a new one spawning every 10 seconds up to 15 active enemies. Rifle shots deal 2 damage; Magiaz shots deal 1.
 
-The demon enemy model is from [Quaternius' Ultimate Monsters pack](https://quaternius.com/packs/ultimatemonsters.html), released under CC0.
+The active [Night Demon](https://opengameart.org/content/night-demon) model is by Morgan Strauss (uploaded by nubux), licensed under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). The retained Quaternius demon model is from [Ultimate Monsters](https://quaternius.com/packs/ultimatemonsters.html), released under CC0.

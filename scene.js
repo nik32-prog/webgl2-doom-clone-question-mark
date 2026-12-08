@@ -25,20 +25,26 @@
   }
 
   const vertexShaderSource = `#version 300 es
-    in vec3 aPosition;
-    in vec3 aNormal;
-    in vec3 aColor;
+    layout(location = 0) in vec3 aPosition;
+    layout(location = 1) in vec3 aNormal;
+    layout(location = 2) in vec3 aColor;
+    layout(location = 3) in vec2 aTextureCoord;
+    layout(location = 4) in float aTextured;
     uniform mat4 uProjection;
     uniform mat4 uView;
     out vec3 vNormal;
     out vec3 vColor;
     out vec3 vWorldPosition;
+    out vec2 vTextureCoord;
+    out float vTextured;
 
     void main() {
       gl_Position = uProjection * uView * vec4(aPosition, 1.0);
       vNormal = aNormal;
       vColor = aColor;
       vWorldPosition = aPosition;
+      vTextureCoord = aTextureCoord;
+      vTextured = aTextured;
     }
   `;
 
@@ -47,16 +53,52 @@
     in vec3 vNormal;
     in vec3 vColor;
     in vec3 vWorldPosition;
+    in vec2 vTextureCoord;
+    in float vTextured;
     uniform vec3 uSkyAmbient;
     uniform vec3 uGroundAmbient;
     uniform vec3 uLightPositions[2];
     uniform vec3 uLightColors[2];
+    uniform vec3 uCameraPosition;
     uniform int uLightingMode;
     uniform float uBrightness;
+    uniform sampler2D uDiffuseTexture;
+    uniform sampler2D uDisplacementTexture;
+    uniform sampler2D uNormalTexture;
+    uniform sampler2D uRoughnessTexture;
     out vec4 outColor;
 
     void main() {
       vec3 normal = normalize(vNormal);
+      vec3 albedo = vColor;
+      float roughness = 1.0;
+      if (vTextured > 0.5) {
+        albedo *= texture(uDiffuseTexture, vTextureCoord).rgb;
+        float height = texture(uDisplacementTexture, vTextureCoord).r;
+        roughness = texture(uRoughnessTexture, vTextureCoord).r;
+        vec2 uvDx = dFdx(vTextureCoord);
+        vec2 uvDy = dFdy(vTextureCoord);
+        float determinant = uvDx.x * uvDy.y - uvDx.y * uvDy.x;
+        if (abs(determinant) > 0.00001) {
+          vec3 positionDx = dFdx(vWorldPosition);
+          vec3 positionDy = dFdy(vWorldPosition);
+          vec3 tangent = (positionDx * uvDy.y - positionDy * uvDx.y) / determinant;
+          vec3 bitangent = (-positionDx * uvDy.x + positionDy * uvDx.x) / determinant;
+          vec3 mappedNormal = texture(uNormalTexture, vTextureCoord).rgb * 2.0 - 1.0;
+          normal = normalize(
+            tangent * mappedNormal.x + bitangent * mappedNormal.y + normal * mappedNormal.z
+          );
+          float heightDx = dFdx(height);
+          float heightDy = dFdy(height);
+          vec2 heightGradient = vec2(
+            heightDx * uvDy.y - heightDy * uvDx.y,
+            -heightDx * uvDy.x + heightDy * uvDx.x
+          ) / determinant;
+          normal = normalize(normal - 0.035 * (
+            tangent * heightGradient.x + bitangent * heightGradient.y
+          ));
+        }
+      }
       float hemisphere = clamp(normal.y * 0.5 + 0.5, 0.0, 1.0);
       vec3 ambient = mix(uGroundAmbient, uSkyAmbient, hemisphere);
       vec3 pointLighting = vec3(0.0);
@@ -64,15 +106,23 @@
       for (int i = 0; i < 2; i++) {
         vec3 toLight = uLightPositions[i] - vWorldPosition;
         float distanceToLight = length(toLight);
-        float diffuse = max(dot(normal, normalize(toLight)), 0.0);
+        vec3 lightDirection = normalize(toLight);
+        float diffuse = max(dot(normal, lightDirection), 0.0);
+        vec3 halfwayDirection = normalize(lightDirection + normalize(uCameraPosition - vWorldPosition));
+        float specular = pow(
+          max(dot(normal, halfwayDirection), 0.0),
+          mix(64.0, 4.0, roughness)
+        );
         float attenuation = 1.0 / (1.0 + 0.08 * distanceToLight + 0.025 * distanceToLight * distanceToLight);
-        pointLighting += uLightColors[i] * diffuse * attenuation * 2.6;
+        pointLighting += uLightColors[i] * (
+          diffuse + specular * mix(0.3, 0.02, roughness)
+        ) * attenuation * 2.6;
       }
 
       vec3 lighting = vec3(0.12) + pointLighting;
       if (uLightingMode != 1) lighting += ambient;
       if (uLightingMode == 0) lighting = ambient;
-      outColor = vec4(vColor * lighting * uBrightness, 1.0);
+      outColor = vec4(albedo * lighting * uBrightness, 1.0);
     }
   `;
 
@@ -110,9 +160,10 @@
     return program;
   }
 
-  function addQuad(vertices, corners, normal, color) {
+  function addQuad(vertices, corners, normal, color, textureCoordinates = null) {
     for (const index of [0, 1, 2, 0, 2, 3]) {
-      vertices.push(...corners[index], ...normal, ...color);
+      const uv = textureCoordinates?.[index] ?? [0, 0];
+      vertices.push(...corners[index], ...normal, ...color, ...uv, textureCoordinates ? 1 : 0);
     }
   }
 
@@ -131,36 +182,53 @@
     { x: 8, z: -18, startX: 8, startZ: -18, centerY: 0.8, halfX: 1.2, halfY: 0.8, halfZ: 0.6, yaw: 0, speed: 1.35, health: 3, alive: true, hitTimer: 0, color: [0.72, 0.18, 0.08] },
     { x: 0, z: -27, startX: 0, startZ: -27, centerY: 0.8, halfX: 1.2, halfY: 0.8, halfZ: 0.6, yaw: 0, speed: 1.6, health: 3, alive: true, hitTimer: 0, color: [0.9, 0.24, 0.08] },
   ];
+  const initialEnemyCount = enemies.length;
+  const enemySpawnInterval = 10;
+  const maxAliveEnemies = 15;
   const bloodParticles = [];
   const bullets = [];
+  let enemySpawnElapsed = 0;
 
-  function addBox(vertices, center, half, color) {
+  function addBox(vertices, center, half, color, textured = false) {
     const [x, y, z] = center;
     const [halfX, halfY, halfZ] = half;
+    const sideUVs = [
+      [0, 0], [halfX * 2, 0],
+      [halfX * 2, halfY * 2], [0, halfY * 2],
+    ];
+    const endUVs = [
+      [0, 0], [halfZ * 2, 0],
+      [halfZ * 2, halfY * 2], [0, halfY * 2],
+    ];
+    const topUVs = [
+      [0, 0], [halfX * 2, 0],
+      [halfX * 2, halfZ * 2], [0, halfZ * 2],
+    ];
+    const uv = (coordinates) => (textured ? coordinates : null);
     addQuad(vertices, [
       [x - halfX, y - halfY, z + halfZ], [x + halfX, y - halfY, z + halfZ],
       [x + halfX, y + halfY, z + halfZ], [x - halfX, y + halfY, z + halfZ],
-    ], [0, 0, 1], color);
+    ], [0, 0, 1], color, uv(sideUVs));
     addQuad(vertices, [
       [x + halfX, y - halfY, z - halfZ], [x - halfX, y - halfY, z - halfZ],
       [x - halfX, y + halfY, z - halfZ], [x + halfX, y + halfY, z - halfZ],
-    ], [0, 0, -1], color);
+    ], [0, 0, -1], color, uv(sideUVs));
     addQuad(vertices, [
       [x + halfX, y - halfY, z + halfZ], [x + halfX, y - halfY, z - halfZ],
       [x + halfX, y + halfY, z - halfZ], [x + halfX, y + halfY, z + halfZ],
-    ], [1, 0, 0], color);
+    ], [1, 0, 0], color, uv(endUVs));
     addQuad(vertices, [
       [x - halfX, y - halfY, z - halfZ], [x - halfX, y - halfY, z + halfZ],
       [x - halfX, y + halfY, z + halfZ], [x - halfX, y + halfY, z - halfZ],
-    ], [-1, 0, 0], color);
+    ], [-1, 0, 0], color, uv(endUVs));
     addQuad(vertices, [
       [x - halfX, y + halfY, z + halfZ], [x + halfX, y + halfY, z + halfZ],
       [x + halfX, y + halfY, z - halfZ], [x - halfX, y + halfY, z - halfZ],
-    ], [0, 1, 0], color);
+    ], [0, 1, 0], color, uv(topUVs));
     addQuad(vertices, [
       [x - halfX, y - halfY, z - halfZ], [x + halfX, y - halfY, z - halfZ],
       [x + halfX, y - halfY, z + halfZ], [x - halfX, y - halfY, z + halfZ],
-    ], [0, -1, 0], color);
+    ], [0, -1, 0], color, uv(topUVs));
   }
 
   function addOrientedBox(vertices, center, half, color, yaw) {
@@ -169,7 +237,7 @@
     const cosine = Math.cos(yaw);
     const sine = Math.sin(yaw);
 
-    for (let index = 0; index < box.length; index += 9) {
+    for (let index = 0; index < box.length; index += 12) {
       const x = box[index];
       const y = box[index + 1];
       const z = box[index + 2];
@@ -186,6 +254,9 @@
         box[index + 6],
         box[index + 7],
         box[index + 8],
+        box[index + 9],
+        box[index + 10],
+        box[index + 11],
       );
     }
   }
@@ -220,7 +291,7 @@
     ], [0, -1, 0], [0.38, 0.34, 0.34]);
 
     for (const obstacle of obstacles) {
-      addBox(vertices, obstacle.center, obstacle.half, obstacle.color);
+      addBox(vertices, obstacle.center, obstacle.half, [0.9, 0.9, 0.9], true);
     }
 
     return new Float32Array(vertices);
@@ -326,15 +397,19 @@
     const vertices = createRoomVertices();
     gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
 
-    const stride = 9 * Float32Array.BYTES_PER_ELEMENT;
-    for (const [location, size, offset] of [[0, 3, 0], [1, 3, 3], [2, 3, 6]]) {
+    const stride = 12 * Float32Array.BYTES_PER_ELEMENT;
+    for (const [location, size, offset] of [
+      [0, 3, 0], [1, 3, 3], [2, 3, 6], [3, 2, 9], [4, 1, 11],
+    ]) {
       gl.enableVertexAttribArray(location);
       gl.vertexAttribPointer(location, size, gl.FLOAT, false, stride, offset * Float32Array.BYTES_PER_ELEMENT);
     }
 
     gl.bindVertexArray(enemyVertexArray);
     gl.bindBuffer(gl.ARRAY_BUFFER, enemyBuffer);
-    for (const [location, size, offset] of [[0, 3, 0], [1, 3, 3], [2, 3, 6]]) {
+    for (const [location, size, offset] of [
+      [0, 3, 0], [1, 3, 3], [2, 3, 6], [3, 2, 9], [4, 1, 11],
+    ]) {
       gl.enableVertexAttribArray(location);
       gl.vertexAttribPointer(location, size, gl.FLOAT, false, stride, offset * Float32Array.BYTES_PER_ELEMENT);
     }
@@ -346,6 +421,43 @@
     const brightnessLocation = gl.getUniformLocation(program, "uBrightness");
     gl.uniform3f(gl.getUniformLocation(program, "uSkyAmbient"), 0.95, 0.87, 0.78);
     gl.uniform3f(gl.getUniformLocation(program, "uGroundAmbient"), 0.43, 0.41, 0.48);
+    const cameraPositionLocation = gl.getUniformLocation(program, "uCameraPosition");
+    const diffuseTexture = gl.createTexture();
+    const displacementTexture = gl.createTexture();
+    const normalTexture = gl.createTexture();
+    const roughnessTexture = gl.createTexture();
+    if (!diffuseTexture || !displacementTexture || !normalTexture || !roughnessTexture) {
+      throw new Error("Could not allocate block material textures.");
+    }
+
+    function initializeTexture(texture, initialPixel) {
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        gl.RGBA8,
+        1,
+        1,
+        0,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        new Uint8Array(initialPixel),
+      );
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    }
+
+    initializeTexture(diffuseTexture, [255, 255, 255, 255]);
+    initializeTexture(displacementTexture, [128, 128, 128, 255]);
+    initializeTexture(normalTexture, [128, 128, 255, 255]);
+    initializeTexture(roughnessTexture, [255, 255, 255, 255]);
+    gl.useProgram(program);
+    gl.uniform1i(gl.getUniformLocation(program, "uDiffuseTexture"), 0);
+    gl.uniform1i(gl.getUniformLocation(program, "uDisplacementTexture"), 1);
+    gl.uniform1i(gl.getUniformLocation(program, "uNormalTexture"), 2);
+    gl.uniform1i(gl.getUniformLocation(program, "uRoughnessTexture"), 3);
     gl.uniform3fv(gl.getUniformLocation(program, "uLightPositions[0]"), new Float32Array([
       -3, 3.5, -2.5,
       3, 3.5, -6,
@@ -502,17 +614,65 @@
       }
     }
 
+    function spawnEnemy() {
+      if (enemies.filter((enemy) => enemy.alive).length >= maxAliveEnemies) return;
+
+      const template = enemies[0];
+      for (let attempt = 0; attempt < 40; attempt += 1) {
+        const x = roomBounds.left + template.halfX
+          + Math.random() * (roomBounds.right - roomBounds.left - template.halfX * 2);
+        const z = roomBounds.back + template.halfZ
+          + Math.random() * (roomBounds.front - roomBounds.back - template.halfZ * 2);
+        if (Math.hypot(x - player.x, z - player.z) < 8) continue;
+
+        const enemy = {
+          ...template,
+          x,
+          z,
+          startX: x,
+          startZ: z,
+          color: [...template.color],
+          health: 3,
+          alive: true,
+          hitTimer: 0,
+        };
+        if (!canOccupy(
+          x,
+          z,
+          enemy.centerY,
+          enemy.yaw,
+          enemy.halfX,
+          enemy.halfY,
+          enemy.halfZ,
+          enemy,
+        )) continue;
+
+        const reusableEnemy = enemies.find(
+          (existing, index) => index >= initialEnemyCount && !existing.alive,
+        );
+        if (reusableEnemy) Object.assign(reusableEnemy, enemy);
+        else enemies.push(enemy);
+        return;
+      }
+    }
+
     function updateEnemies(deltaTime) {
+      enemySpawnElapsed += deltaTime;
+      if (enemySpawnElapsed >= enemySpawnInterval) {
+        enemySpawnElapsed -= enemySpawnInterval;
+        spawnEnemy();
+      }
+
       for (const enemy of enemies) {
         if (!enemy.alive) continue;
         enemy.hitTimer = Math.max(0, enemy.hitTimer - deltaTime);
         const deltaX = player.x - enemy.x;
         const deltaZ = player.z - enemy.z;
         const distance = Math.hypot(deltaX, deltaZ);
+        enemy.yaw = Math.atan2(-deltaX, -deltaZ);
         const stoppingDistance = 1.15;
         if (distance <= stoppingDistance) continue;
 
-        enemy.yaw = Math.atan2(deltaX, -deltaZ);
         const distanceToMove = Math.min(enemy.speed * deltaTime, distance - stoppingDistance);
         moveBody(
           enemy,
@@ -549,8 +709,8 @@
       }
     }
 
-    function damageEnemy(enemy, position) {
-      enemy.health -= 1;
+    function damageEnemy(enemy, position, damage) {
+      enemy.health -= damage;
       enemy.hitTimer = 0.18;
       spawnBlood(position);
       if (enemy.health <= 0) enemy.alive = false;
@@ -594,7 +754,7 @@
           const impact = previousPosition.map(
             (value, axis) => value + bullet.direction[axis] * hitDistance,
           );
-          damageEnemy(hitEnemy, impact);
+          damageEnemy(hitEnemy, impact, bullet.damage);
           bullets.splice(index, 1);
           continue;
         }
@@ -708,7 +868,7 @@
       render();
     }
 
-    function shoot() {
+    function shoot(damage = 1) {
       const direction = normalize([
         target[0] - eye[0],
         target[1] - eye[1],
@@ -722,6 +882,7 @@
         distance: 0,
         maxDistance: 45,
         size: 0.045,
+        damage,
       });
       render();
       return true;
@@ -735,6 +896,8 @@
       player.jumpsUsed = 0;
       yaw = 0;
       pitch = 0;
+      enemies.length = initialEnemyCount;
+      enemySpawnElapsed = 0;
       for (const enemy of enemies) {
         enemy.x = enemy.startX;
         enemy.z = enemy.startZ;
@@ -812,10 +975,19 @@
       gl.useProgram(program);
       perspective(projection, Math.PI / 3, width / height, 0.1, 100);
       lookAt(view, eye, target, [0, 1, 0]);
+      gl.uniform3fv(cameraPositionLocation, eye);
       gl.uniformMatrix4fv(projectionLocation, false, projection);
       gl.uniformMatrix4fv(viewLocation, false, view);
       gl.bindVertexArray(vertexArray);
-      gl.drawArrays(gl.TRIANGLES, 0, vertices.length / 9);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, diffuseTexture);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, displacementTexture);
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, normalTexture);
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindTexture(gl.TEXTURE_2D, roughnessTexture);
+      gl.drawArrays(gl.TRIANGLES, 0, vertices.length / 12);
 
       const enemyVertices = [];
       const demonModelsRendered = weaponRenderer?.renderEnemies(projection, view, enemies) ?? false;
@@ -853,12 +1025,42 @@
       gl.bindVertexArray(enemyVertexArray);
       gl.bindBuffer(gl.ARRAY_BUFFER, enemyBuffer);
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(enemyVertices), gl.DYNAMIC_DRAW);
-      gl.drawArrays(gl.TRIANGLES, 0, enemyVertices.length / 9);
+      gl.drawArrays(gl.TRIANGLES, 0, enemyVertices.length / 12);
       weaponRenderer?.render(projection);
+    }
+
+    function loadMaterialTexture(texture, path, internalFormat) {
+      return new Promise((resolve, reject) => {
+        const image = new Image();
+        image.onload = () => {
+          gl.bindTexture(gl.TEXTURE_2D, texture);
+          gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+          gl.texImage2D(
+            gl.TEXTURE_2D,
+            0,
+            internalFormat,
+            gl.RGBA,
+            gl.UNSIGNED_BYTE,
+            image,
+          );
+          gl.generateMipmap(gl.TEXTURE_2D);
+          resolve();
+        };
+        image.onerror = () => reject(new Error(`Could not load block material: ${path}`));
+        image.src = path;
+      });
     }
 
     window.roomScene = { render, turn, control, reset, setLightingMode, setBrightness, selectWeapon, shoot };
     window.addEventListener("resize", render);
+    Promise.all([
+      loadMaterialTexture(diffuseTexture, "img/forest_ground_04_diff_1k.jpg", gl.SRGB8_ALPHA8),
+      loadMaterialTexture(displacementTexture, "img/forest_ground_04_disp_1k.png", gl.RGBA8),
+      loadMaterialTexture(normalTexture, "img/forest_ground_04_nor_gl_1k.png", gl.RGBA8),
+      loadMaterialTexture(roughnessTexture, "img/forest_ground_04_rough_1k.png", gl.RGBA8),
+    ]).then(render).catch((error) => {
+      showError("The block material images could not be loaded.", error);
+    });
     window.createWeaponRenderer(gl, (error) => {
       showError("The demon model could not be loaded; block enemies are shown instead.", error);
     }).then((renderer) => {
