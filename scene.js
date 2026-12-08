@@ -16,181 +16,23 @@
       turn() {},
       control() {},
       reset() {},
-      setLightingMode() {},
+      setQualitySettings() {},
       selectWeapon() {},
       shoot() {},
+      loadAssets: async () => ({ loaded: 0, total: 0, failed: 0 }),
+      preloadAssets() {},
     };
     return;
   }
 
-  const vertexShaderSource = `#version 300 es
-    layout(location = 0) in vec3 aPosition;
-    layout(location = 1) in vec3 aNormal;
-    layout(location = 2) in vec3 aColor;
-    layout(location = 3) in vec2 aTextureCoord;
-    layout(location = 4) in float aTextured;
-    uniform mat4 uProjection;
-    uniform mat4 uView;
-    out vec3 vNormal;
-    out vec3 vColor;
-    out vec3 vWorldPosition;
-    out vec2 vTextureCoord;
-    out float vTextured;
-
-    void main() {
-      gl_Position = uProjection * uView * vec4(aPosition, 1.0);
-      vNormal = aNormal;
-      vColor = aColor;
-      vWorldPosition = aPosition;
-      vTextureCoord = aTextureCoord;
-      vTextured = aTextured;
-    }
-  `;
-
-  const fragmentShaderSource = `#version 300 es
-    precision highp float;
-    in vec3 vNormal;
-    in vec3 vColor;
-    in vec3 vWorldPosition;
-    in vec2 vTextureCoord;
-    in float vTextured;
-    uniform vec3 uSkyAmbient;
-    uniform vec3 uGroundAmbient;
-    uniform vec3 uLightPositions[6];
-    uniform vec3 uLightColors[6];
-    uniform vec3 uCameraPosition;
-    uniform int uLightingMode;
-    uniform sampler2D uDiffuseTexture;
-    uniform sampler2D uDisplacementTexture;
-    uniform sampler2D uNormalTexture;
-    uniform sampler2D uRoughnessTexture;
-    uniform sampler2D uWallDiffuseTexture;
-    uniform sampler2D uWallNormalTexture;
-    uniform sampler2D uWallArmTexture;
-    out vec4 outColor;
-
-    void main() {
-      vec3 normal = normalize(vNormal);
-      vec3 albedo = vColor;
-      float roughness = 1.0;
-      float metallic = 0.0;
-      if (vTextured > 1.5) {
-        vec3 wallAlbedo = texture(uWallDiffuseTexture, vTextureCoord).rgb;
-        albedo *= pow(wallAlbedo, vec3(0.72)) * 1.15;
-        vec3 arm = texture(uWallArmTexture, vTextureCoord).rgb;
-        roughness = arm.g;
-        metallic = arm.b;
-        vec2 uvDx = dFdx(vTextureCoord);
-        vec2 uvDy = dFdy(vTextureCoord);
-        float determinant = uvDx.x * uvDy.y - uvDx.y * uvDy.x;
-        if (abs(determinant) > 0.00001) {
-          vec3 positionDx = dFdx(vWorldPosition);
-          vec3 positionDy = dFdy(vWorldPosition);
-          vec3 tangentRaw = (positionDx * uvDy.y - positionDy * uvDx.y) / determinant;
-          vec3 bitangentRaw = (-positionDx * uvDy.x + positionDy * uvDx.x) / determinant;
-          vec3 tangent = normalize(tangentRaw - normal * dot(normal, tangentRaw));
-          vec3 bitangent = normalize(cross(normal, tangent));
-          if (dot(bitangent, bitangentRaw) < 0.0) bitangent = -bitangent;
-          vec3 mappedNormal = texture(uWallNormalTexture, vTextureCoord).rgb * 2.0 - 1.0;
-          mappedNormal.xy *= 2.0;
-          normal = normalize(
-            tangent * mappedNormal.x + bitangent * mappedNormal.y + normal * mappedNormal.z
-          );
-        }
-      } else if (vTextured > 0.5) {
-        albedo *= texture(uDiffuseTexture, vTextureCoord).rgb;
-        roughness = texture(uRoughnessTexture, vTextureCoord).r;
-        vec2 uvDx = dFdx(vTextureCoord);
-        vec2 uvDy = dFdy(vTextureCoord);
-        float determinant = uvDx.x * uvDy.y - uvDx.y * uvDy.x;
-        if (abs(determinant) > 0.00001) {
-          vec3 positionDx = dFdx(vWorldPosition);
-          vec3 positionDy = dFdy(vWorldPosition);
-          vec3 tangentRaw = (positionDx * uvDy.y - positionDy * uvDx.y) / determinant;
-          vec3 bitangentRaw = (-positionDx * uvDy.x + positionDy * uvDx.x) / determinant;
-          vec3 tangent = normalize(tangentRaw - normal * dot(normal, tangentRaw));
-          vec3 bitangent = normalize(cross(normal, tangent));
-          if (dot(bitangent, bitangentRaw) < 0.0) bitangent = -bitangent;
-          vec3 viewDirection = normalize(uCameraPosition - vWorldPosition);
-          vec3 tangentViewDirection = vec3(
-            dot(viewDirection, tangent),
-            dot(viewDirection, bitangent),
-            dot(viewDirection, normal)
-          );
-          float layerCount = mix(16.0, 6.0, clamp(abs(tangentViewDirection.z), 0.0, 1.0));
-          float layerDepth = 1.0 / layerCount;
-          vec2 uvStep = tangentViewDirection.xy
-            / max(tangentViewDirection.z, 0.25) * 0.025 / layerCount;
-          vec2 materialUV = vTextureCoord;
-          vec2 previousUV = materialUV;
-          float layerPosition = 0.0;
-          float sampledHeight = texture(uDisplacementTexture, materialUV).r;
-          for (int layerIndex = 0; layerIndex < 16; layerIndex++) {
-            if (float(layerIndex) >= layerCount || layerPosition >= sampledHeight) break;
-            previousUV = materialUV;
-            materialUV -= uvStep;
-            layerPosition += layerDepth;
-            sampledHeight = texture(uDisplacementTexture, materialUV).r;
-          }
-          float afterDepth = sampledHeight - layerPosition;
-          float beforeDepth = texture(uDisplacementTexture, previousUV).r
-            - layerPosition + layerDepth;
-          float depthDifference = afterDepth - beforeDepth;
-          float safeDepthDifference = abs(depthDifference) > 0.0001
-            ? depthDifference
-            : (depthDifference < 0.0 ? -0.0001 : 0.0001);
-          float interpolation = clamp(
-            afterDepth / safeDepthDifference,
-            0.0,
-            1.0
-          );
-          materialUV = mix(materialUV, previousUV, interpolation);
-          albedo = vColor * texture(uDiffuseTexture, materialUV).rgb;
-          float height = texture(uDisplacementTexture, materialUV).r;
-          roughness = texture(uRoughnessTexture, materialUV).r;
-          vec3 mappedNormal = texture(uNormalTexture, materialUV).rgb * 2.0 - 1.0;
-          mappedNormal.xy *= 2.0;
-          normal = normalize(
-            tangent * mappedNormal.x + bitangent * mappedNormal.y + normal * mappedNormal.z
-          );
-          float heightDx = dFdx(height);
-          float heightDy = dFdy(height);
-          vec2 heightGradient = vec2(
-            heightDx * uvDy.y - heightDy * uvDx.y,
-            -heightDx * uvDy.x + heightDy * uvDx.x
-          ) / determinant;
-          normal = normalize(normal - 0.07 * (
-            tangent * heightGradient.x + bitangent * heightGradient.y
-          ));
-        }
-      }
-      float hemisphere = clamp(normal.y * 0.5 + 0.5, 0.0, 1.0);
-      vec3 ambient = mix(uGroundAmbient, uSkyAmbient, hemisphere);
-      vec3 pointLighting = vec3(0.0);
-      roughness = mix(clamp(roughness, 0.04, 1.0), 0.12, 0.75);
-      vec3 specularColor = mix(vec3(0.04), albedo, metallic);
-
-      for (int i = 0; i < 6; i++) {
-        vec3 toLight = uLightPositions[i] - vWorldPosition;
-        float distanceToLight = length(toLight);
-        vec3 lightDirection = normalize(toLight);
-        float diffuse = max(dot(normal, lightDirection), 0.0);
-        vec3 halfwayDirection = normalize(lightDirection + normalize(uCameraPosition - vWorldPosition));
-        float specular = pow(
-          max(dot(normal, halfwayDirection), 0.0),
-          mix(64.0, 4.0, roughness)
-        );
-        float attenuation = 1.0 / (1.0 + 0.08 * distanceToLight + 0.025 * distanceToLight * distanceToLight);
-        pointLighting += uLightColors[i] * diffuse * (1.0 - metallic) * attenuation * 2.6;
-        pointLighting += uLightColors[i] * specularColor * specular * 0.2 * attenuation * 2.6;
-      }
-
-      vec3 lighting = vec3(0.12) + pointLighting;
-      if (uLightingMode != 1) lighting += ambient;
-      if (uLightingMode == 0) lighting = ambient;
-      outColor = vec4(albedo * lighting, 1.0);
-    }
-  `;
+  const {
+    vertexShaderSource,
+    fragmentShaderSource,
+    skyVertexShaderSource,
+    skyFragmentShaderSource,
+    rainVertexShaderSource,
+    rainFragmentShaderSource
+  } = window.sceneShaderSources;
 
   function compileShader(type, source) {
     const shader = gl.createShader(type);
@@ -206,12 +48,12 @@
     return shader;
   }
 
-  function createProgram() {
+  function createProgram(vertexSource = vertexShaderSource, fragmentSource = fragmentShaderSource) {
     const program = gl.createProgram();
     if (!program) throw new Error("Could not allocate a WebGL program.");
 
-    const vertexShader = compileShader(gl.VERTEX_SHADER, vertexShaderSource);
-    const fragmentShader = compileShader(gl.FRAGMENT_SHADER, fragmentShaderSource);
+    const vertexShader = compileShader(gl.VERTEX_SHADER, vertexSource);
+    const fragmentShader = compileShader(gl.FRAGMENT_SHADER, fragmentSource);
     gl.attachShader(program, vertexShader);
     gl.attachShader(program, fragmentShader);
     gl.linkProgram(program);
@@ -226,26 +68,22 @@
     return program;
   }
 
-  function addQuad(vertices, corners, normal, color, textureCoordinates = null, materialType = null) {
-    for (const index of [0, 1, 2, 0, 2, 3]) {
-      const uv = textureCoordinates?.[index] ?? [0, 0];
-      const textured = materialType ?? (textureCoordinates ? 1 : 0);
-      vertices.push(...corners[index], ...normal, ...color, ...uv, textured);
-    }
-  }
-
-  const roomBounds = { left: -14, right: 14, floor: 0, ceiling: 12, front: 14, back: -30 };
-  const playerHalfWidth = 0.35;
-  const playerHalfHeight = 0.9;
-  const playerEyeOffset = 0.65;
-  const rampEdges = [-5, -13, -17, -24];
-
-  function terrainHeightAt(z) {
-    if (z > rampEdges[0] || z < rampEdges[3]) return roomBounds.floor;
-    if (z > rampEdges[1]) return (rampEdges[0] - z) * 0.3;
-    if (z >= rampEdges[2]) return 2.4;
-    return (z - rampEdges[3]) * (2.4 / (rampEdges[2] - rampEdges[3]));
-  }
+  const {
+    roomBounds,
+    playerHalfWidth,
+    playerHalfHeight,
+    playerEyeOffset,
+    terrainHeightAt,
+    addBox,
+    addOrientedBox,
+    createRoomVertices,
+    perspective,
+    normalize,
+    rayBoxDistance,
+    cross,
+    dot,
+    lookAt
+  } = window.sceneGeometry;
 
   const enemies = [
     { x: -8, z: -15, startX: -8, startZ: -15, centerY: 0.8, halfX: 1.2, halfY: 0.8, halfZ: 0.6, yaw: 0, speed: 1.5, health: 3, alive: true, hitTimer: 0, color: [0.82, 0.12, 0.08] },
@@ -259,226 +97,23 @@
   const bloodParticles = [];
   const bullets = [];
   let enemySpawnElapsed = 0;
-
-  function addBox(vertices, center, half, color, textured = false) {
-    const [x, y, z] = center;
-    const [halfX, halfY, halfZ] = half;
-    const sideUVs = [
-      [0, 0], [halfX * 2, 0],
-      [halfX * 2, halfY * 2], [0, halfY * 2],
-    ];
-    const endUVs = [
-      [0, 0], [halfZ * 2, 0],
-      [halfZ * 2, halfY * 2], [0, halfY * 2],
-    ];
-    const topUVs = [
-      [0, 0], [halfX * 2, 0],
-      [halfX * 2, halfZ * 2], [0, halfZ * 2],
-    ];
-    const uv = (coordinates) => (textured ? coordinates : null);
-    addQuad(vertices, [
-      [x - halfX, y - halfY, z + halfZ], [x + halfX, y - halfY, z + halfZ],
-      [x + halfX, y + halfY, z + halfZ], [x - halfX, y + halfY, z + halfZ],
-    ], [0, 0, 1], color, uv(sideUVs));
-    addQuad(vertices, [
-      [x + halfX, y - halfY, z - halfZ], [x - halfX, y - halfY, z - halfZ],
-      [x - halfX, y + halfY, z - halfZ], [x + halfX, y + halfY, z - halfZ],
-    ], [0, 0, -1], color, uv(sideUVs));
-    addQuad(vertices, [
-      [x + halfX, y - halfY, z + halfZ], [x + halfX, y - halfY, z - halfZ],
-      [x + halfX, y + halfY, z - halfZ], [x + halfX, y + halfY, z + halfZ],
-    ], [1, 0, 0], color, uv(endUVs));
-    addQuad(vertices, [
-      [x - halfX, y - halfY, z - halfZ], [x - halfX, y - halfY, z + halfZ],
-      [x - halfX, y + halfY, z + halfZ], [x - halfX, y + halfY, z - halfZ],
-    ], [-1, 0, 0], color, uv(endUVs));
-    addQuad(vertices, [
-      [x - halfX, y + halfY, z + halfZ], [x + halfX, y + halfY, z + halfZ],
-      [x + halfX, y + halfY, z - halfZ], [x - halfX, y + halfY, z - halfZ],
-    ], [0, 1, 0], color, uv(topUVs));
-    addQuad(vertices, [
-      [x - halfX, y - halfY, z - halfZ], [x + halfX, y - halfY, z - halfZ],
-      [x + halfX, y - halfY, z + halfZ], [x - halfX, y - halfY, z + halfZ],
-    ], [0, -1, 0], color, uv(topUVs));
-  }
-
-  function addOrientedBox(vertices, center, half, color, yaw) {
-    const box = [];
-    addBox(box, [0, 0, 0], half, color);
-    const cosine = Math.cos(yaw);
-    const sine = Math.sin(yaw);
-
-    for (let index = 0; index < box.length; index += 12) {
-      const x = box[index];
-      const y = box[index + 1];
-      const z = box[index + 2];
-      const normalX = box[index + 3];
-      const normalY = box[index + 4];
-      const normalZ = box[index + 5];
-      vertices.push(
-        center[0] + x * cosine + z * sine,
-        center[1] + y,
-        center[2] - x * sine + z * cosine,
-        normalX * cosine + normalZ * sine,
-        normalY,
-        -normalX * sine + normalZ * cosine,
-        box[index + 6],
-        box[index + 7],
-        box[index + 8],
-        box[index + 9],
-        box[index + 10],
-        box[index + 11],
-      );
-    }
-  }
-
-  function createRoomVertices() {
-    const vertices = [];
-    const { left, right, floor, ceiling, front, back } = roomBounds;
-
-    addQuad(vertices, [
-      [left, floor, front], [left, floor, back],
-      [left, ceiling, back], [left, ceiling, front],
-    ], [1, 0, 0], [1, 1, 1], [
-      [0, 0], [(front - back) * 0.25, 0],
-      [(front - back) * 0.25, (ceiling - floor) * 0.25],
-      [0, (ceiling - floor) * 0.25],
-    ], 2);
-
-    addQuad(vertices, [
-      [right, floor, back], [right, floor, front],
-      [right, ceiling, front], [right, ceiling, back],
-    ], [-1, 0, 0], [1, 1, 1], [
-      [0, 0], [(front - back) * 0.25, 0],
-      [(front - back) * 0.25, (ceiling - floor) * 0.25],
-      [0, (ceiling - floor) * 0.25],
-    ], 2);
-
-    addQuad(vertices, [
-      [left, floor, back], [right, floor, back],
-      [right, ceiling, back], [left, ceiling, back],
-    ], [0, 0, 1], [1, 1, 1], [
-      [0, 0], [(right - left) * 0.25, 0],
-      [(right - left) * 0.25, (ceiling - floor) * 0.25],
-      [0, (ceiling - floor) * 0.25],
-    ], 2);
-
-    const floorSections = [
-      [front, rampEdges[0]],
-      [rampEdges[0], rampEdges[1]],
-      [rampEdges[1], rampEdges[2]],
-      [rampEdges[2], rampEdges[3]],
-      [rampEdges[3], back],
-    ];
-    for (const [sectionFront, sectionBack] of floorSections) {
-      const frontHeight = terrainHeightAt(sectionFront);
-      const backHeight = terrainHeightAt(sectionBack);
-      const normal = normalize([0, sectionFront - sectionBack, backHeight - frontHeight]);
-      addQuad(vertices, [
-        [left, frontHeight, sectionFront], [right, frontHeight, sectionFront],
-        [right, backHeight, sectionBack], [left, backHeight, sectionBack],
-      ], normal, [0.9, 0.9, 0.9], [
-        [0, 0], [(right - left) * 0.25, 0],
-        [(right - left) * 0.25, (sectionFront - sectionBack) * 0.25],
-        [0, (sectionFront - sectionBack) * 0.25],
-      ]);
-    }
-
-    return new Float32Array(vertices);
-  }
-
-  function perspective(out, fieldOfView, aspect, near, far) {
-    const scale = 1 / Math.tan(fieldOfView / 2);
-    out.fill(0);
-    out[0] = scale / aspect;
-    out[5] = scale;
-    out[10] = (far + near) / (near - far);
-    out[11] = -1;
-    out[14] = (2 * far * near) / (near - far);
-  }
-
-  function normalize(vector) {
-    const length = Math.hypot(vector[0], vector[1], vector[2]);
-    return vector.map((value) => value / length);
-  }
-
-  function rayBoxDistance(origin, direction, center, half, angle = 0) {
-    const cosine = Math.cos(angle);
-    const sine = Math.sin(angle);
-    const offsetX = origin[0] - center[0];
-    const offsetZ = origin[2] - center[2];
-    const localOrigin = [
-      offsetX * cosine - offsetZ * sine,
-      origin[1] - center[1],
-      offsetX * sine + offsetZ * cosine,
-    ];
-    const localDirection = [
-      direction[0] * cosine - direction[2] * sine,
-      direction[1],
-      direction[0] * sine + direction[2] * cosine,
-    ];
-    let near = 0;
-    let far = Number.POSITIVE_INFINITY;
-
-    for (let axis = 0; axis < 3; axis += 1) {
-      if (Math.abs(localDirection[axis]) < 1e-8) {
-        if (Math.abs(localOrigin[axis]) > half[axis]) return null;
-        continue;
-      }
-
-      let first = (-half[axis] - localOrigin[axis]) / localDirection[axis];
-      let second = (half[axis] - localOrigin[axis]) / localDirection[axis];
-      if (first > second) [first, second] = [second, first];
-      near = Math.max(near, first);
-      far = Math.min(far, second);
-      if (near > far) return null;
-    }
-
-    return far < 0 ? null : near;
-  }
-
-  function cross(a, b) {
-    return [
-      a[1] * b[2] - a[2] * b[1],
-      a[2] * b[0] - a[0] * b[2],
-      a[0] * b[1] - a[1] * b[0],
-    ];
-  }
-
-  function dot(a, b) {
-    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-  }
-
-  function lookAt(out, eye, target, up) {
-    const zAxis = normalize([eye[0] - target[0], eye[1] - target[1], eye[2] - target[2]]);
-    const xAxis = normalize(cross(up, zAxis));
-    const yAxis = cross(zAxis, xAxis);
-
-    out[0] = xAxis[0];
-    out[1] = yAxis[0];
-    out[2] = zAxis[0];
-    out[3] = 0;
-    out[4] = xAxis[1];
-    out[5] = yAxis[1];
-    out[6] = zAxis[1];
-    out[7] = 0;
-    out[8] = xAxis[2];
-    out[9] = yAxis[2];
-    out[10] = zAxis[2];
-    out[11] = 0;
-    out[12] = -dot(xAxis, eye);
-    out[13] = -dot(yAxis, eye);
-    out[14] = -dot(zAxis, eye);
-    out[15] = 1;
-  }
+  let footstepDistance = 0;
 
   try {
     const program = createProgram();
+    const skyProgram = createProgram(skyVertexShaderSource, skyFragmentShaderSource);
+    const rainProgram = createProgram(rainVertexShaderSource, rainFragmentShaderSource);
     const vertexArray = gl.createVertexArray();
     const buffer = gl.createBuffer();
     const enemyVertexArray = gl.createVertexArray();
     const enemyBuffer = gl.createBuffer();
-    if (!vertexArray || !buffer || !enemyVertexArray || !enemyBuffer) {
+    const skyVertexArray = gl.createVertexArray();
+    const rainVertexArray = gl.createVertexArray();
+    const rainBuffer = gl.createBuffer();
+    if (
+      !vertexArray || !buffer || !enemyVertexArray || !enemyBuffer
+      || !skyVertexArray || !rainVertexArray || !rainBuffer
+    ) {
       throw new Error("Could not allocate scene geometry.");
     }
 
@@ -504,13 +139,30 @@
       gl.vertexAttribPointer(location, size, gl.FLOAT, false, stride, offset * Float32Array.BYTES_PER_ELEMENT);
     }
 
+    gl.bindVertexArray(rainVertexArray);
+    gl.bindBuffer(gl.ARRAY_BUFFER, rainBuffer);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 3 * Float32Array.BYTES_PER_ELEMENT, 0);
+
     gl.useProgram(program);
     const projectionLocation = gl.getUniformLocation(program, "uProjection");
     const viewLocation = gl.getUniformLocation(program, "uView");
-    const lightingModeLocation = gl.getUniformLocation(program, "uLightingMode");
-    gl.uniform3f(gl.getUniformLocation(program, "uSkyAmbient"), 0.95, 0.87, 0.78);
-    gl.uniform3f(gl.getUniformLocation(program, "uGroundAmbient"), 0.43, 0.41, 0.48);
+    const specularEnabledLocation = gl.getUniformLocation(program, "uSpecularEnabled");
+    const parallaxEnabledLocation = gl.getUniformLocation(program, "uParallaxEnabled");
+    const pointLightsEnabledLocation = gl.getUniformLocation(program, "uPointLightsEnabled");
+    const ambientLightsEnabledLocation = gl.getUniformLocation(program, "uAmbientLightsEnabled");
+    const parallaxStepsLocation = gl.getUniformLocation(program, "uParallaxSteps");
+    const specularStrengthLocation = gl.getUniformLocation(program, "uSpecularStrength");
+    gl.uniform3f(gl.getUniformLocation(program, "uSkyAmbient"), 1, 1, 1);
+    gl.uniform3f(gl.getUniformLocation(program, "uGroundAmbient"), 0.5, 0.5, 0.5);
     const cameraPositionLocation = gl.getUniformLocation(program, "uCameraPosition");
+    const skyForwardLocation = gl.getUniformLocation(skyProgram, "uSkyForward");
+    const skyRightLocation = gl.getUniformLocation(skyProgram, "uSkyRight");
+    const skyUpLocation = gl.getUniformLocation(skyProgram, "uSkyUp");
+    const skyAspectLocation = gl.getUniformLocation(skyProgram, "uSkyAspect");
+    const skyTanHalfFovLocation = gl.getUniformLocation(skyProgram, "uSkyTanHalfFov");
+    const rainProjectionLocation = gl.getUniformLocation(rainProgram, "uProjection");
+    const rainViewLocation = gl.getUniformLocation(rainProgram, "uView");
     const diffuseTexture = gl.createTexture();
     const displacementTexture = gl.createTexture();
     const normalTexture = gl.createTexture();
@@ -518,9 +170,10 @@
     const wallDiffuseTexture = gl.createTexture();
     const wallNormalTexture = gl.createTexture();
     const wallArmTexture = gl.createTexture();
+    const skyTexture = gl.createTexture();
     if (
       !diffuseTexture || !displacementTexture || !normalTexture || !roughnessTexture
-      || !wallDiffuseTexture || !wallNormalTexture || !wallArmTexture
+      || !wallDiffuseTexture || !wallNormalTexture || !wallArmTexture || !skyTexture
     ) {
       throw new Error("Could not allocate room material textures.");
     }
@@ -552,6 +205,10 @@
     initializeTexture(wallDiffuseTexture, [255, 255, 255, 255]);
     initializeTexture(wallNormalTexture, [128, 128, 255, 255]);
     initializeTexture(wallArmTexture, [255, 255, 0, 255]);
+    initializeTexture(skyTexture, [8, 8, 12, 255]);
+    gl.bindTexture(gl.TEXTURE_2D, skyTexture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.useProgram(program);
     gl.uniform1i(gl.getUniformLocation(program, "uDiffuseTexture"), 0);
     gl.uniform1i(gl.getUniformLocation(program, "uDisplacementTexture"), 1);
@@ -560,6 +217,9 @@
     gl.uniform1i(gl.getUniformLocation(program, "uWallDiffuseTexture"), 4);
     gl.uniform1i(gl.getUniformLocation(program, "uWallNormalTexture"), 5);
     gl.uniform1i(gl.getUniformLocation(program, "uWallArmTexture"), 6);
+    gl.useProgram(skyProgram);
+    gl.uniform1i(gl.getUniformLocation(skyProgram, "uSkyTexture"), 7);
+    gl.useProgram(program);
     gl.uniform3fv(gl.getUniformLocation(program, "uLightPositions[0]"), new Float32Array([
       -3, 5, -2.5,
       3, 5, -6,
@@ -569,14 +229,19 @@
       10, 6, -27,
     ]));
     gl.uniform3fv(gl.getUniformLocation(program, "uLightColors[0]"), new Float32Array([
-      1.7, 0.52, 0.22,
-      0.3, 0.78, 1.5,
-      1.6, 0.5, 0.18,
-      0.28, 0.72, 1.55,
-      1.7, 0.48, 0.18,
-      0.3, 0.7, 1.5,
+      1.7, 1.7, 1.7,
+      1.7, 1.7, 1.7,
+      1.7, 1.7, 1.7,
+      1.7, 1.7, 1.7,
+      1.7, 1.7, 1.7,
+      1.7, 1.7, 1.7,
     ]));
-    gl.uniform1i(lightingModeLocation, 2);
+    gl.uniform1i(specularEnabledLocation, 1);
+    gl.uniform1i(parallaxEnabledLocation, 1);
+    gl.uniform1i(pointLightsEnabledLocation, 1);
+    gl.uniform1i(ambientLightsEnabledLocation, 1);
+    gl.uniform1i(parallaxStepsLocation, 12);
+    gl.uniform1f(specularStrengthLocation, 0.3);
     gl.enable(gl.DEPTH_TEST);
     gl.clearColor(0.035, 0.025, 0.04, 1);
 
@@ -588,12 +253,61 @@
     const lookDistance = 7.8;
     let yaw = 0;
     let pitch = 0;
+    const rainDrops = Array.from({ length: 450 }, createRainDrop);
 
-    function setLightingMode(mode) {
-      const modes = { ambient: 0, point: 1, mixed: 2 };
-      if (!Object.hasOwn(modes, mode)) throw new Error(`Unknown lighting mode: ${mode}`);
+    function createRainDrop() {
+      return {
+        x: Math.max(roomBounds.left + 0.1, Math.min(
+          roomBounds.right - 0.1,
+          player.x + (Math.random() - 0.5) * 24,
+        )),
+        y: player.centerY + 2 + Math.random() * 10,
+        z: Math.max(roomBounds.back + 0.1, Math.min(
+          roomBounds.front - 0.1,
+          player.z + (Math.random() - 0.5) * 28,
+        )),
+        speed: 14 + Math.random() * 8,
+        length: 0.55 + Math.random() * 0.9,
+      };
+    }
+
+    function updateRain(deltaTime) {
+      for (let index = 0; index < rainDrops.length; index += 1) {
+        const drop = rainDrops[index];
+        drop.x += 0.35 * deltaTime;
+        drop.y -= drop.speed * deltaTime;
+        drop.z += 0.7 * deltaTime;
+        if (
+          drop.y <= terrainHeightAt(drop.z)
+          || drop.x >= roomBounds.right || drop.z >= roomBounds.front
+        ) {
+          rainDrops[index] = createRainDrop();
+        }
+      }
+    }
+
+    function setQualitySettings(settings) {
+      if (!settings || typeof settings !== "object") {
+        throw new TypeError("Quality settings must be an object.");
+      }
+      for (const key of ["specular", "parallax", "pointLights", "ambientLights"]) {
+        if (typeof settings[key] !== "boolean") {
+          throw new TypeError(`Quality setting "${key}" must be a boolean.`);
+        }
+      }
+      if (!Number.isInteger(settings.parallaxSteps) || settings.parallaxSteps < 4 || settings.parallaxSteps > 16) {
+        throw new RangeError("Parallax steps must be an integer from 4 to 16.");
+      }
+      if (!Number.isFinite(settings.specularStrength) || settings.specularStrength < 0 || settings.specularStrength > 1) {
+        throw new RangeError("Specular strength must be between 0 and 1.");
+      }
       gl.useProgram(program);
-      gl.uniform1i(lightingModeLocation, modes[mode]);
+      gl.uniform1i(specularEnabledLocation, Number(settings.specular));
+      gl.uniform1i(parallaxEnabledLocation, Number(settings.parallax));
+      gl.uniform1i(pointLightsEnabledLocation, Number(settings.pointLights));
+      gl.uniform1i(ambientLightsEnabledLocation, Number(settings.ambientLights));
+      gl.uniform1i(parallaxStepsLocation, settings.parallaxSteps);
+      gl.uniform1f(specularStrengthLocation, settings.specularStrength);
       render();
     }
 
@@ -815,6 +529,7 @@
       enemy.health -= damage;
       enemy.hitTimer = 0.18;
       spawnBlood(position);
+      window.menuAudio.playDemonHit();
       if (enemy.health <= 0) enemy.alive = false;
     }
 
@@ -925,6 +640,8 @@
       yaw += yawDelta;
       pitch = Math.max(-1.2, Math.min(1.2, pitch + pitchDelta));
       updateVertical(deltaTime, jumpRequested);
+      const previousX = player.x;
+      const previousZ = player.z;
       moveBody(
         player,
         Math.sin(yaw) * forwardDistance + Math.cos(yaw) * strafeDistance,
@@ -940,9 +657,22 @@
         player.velocityY = 0;
         player.jumpsUsed = 0;
       }
+      const movementDistance = Math.hypot(player.x - previousX, player.z - previousZ);
+      const isGrounded = player.velocityY === 0
+        && Math.abs(player.centerY - playerHalfHeight - terrainHeightAt(player.z)) < 0.12;
+      if (isGrounded) {
+        footstepDistance += movementDistance;
+        if (footstepDistance >= 2.4) {
+          window.menuAudio.playFootstep();
+          footstepDistance %= 2.4;
+        }
+      } else {
+        footstepDistance = 0;
+      }
       updateEnemies(deltaTime);
       updateBullets(deltaTime);
       updateBloodParticles(deltaTime);
+      updateRain(deltaTime);
       eye[0] = player.x;
       eye[1] = player.centerY + playerEyeOffset;
       eye[2] = player.z;
@@ -985,6 +715,7 @@
       player.centerY = terrainHeightAt(player.z) + playerHalfHeight;
       player.velocityY = 0;
       player.jumpsUsed = 0;
+      footstepDistance = 0;
       yaw = 0;
       pitch = 0;
       lastShotTime = Number.NEGATIVE_INFINITY;
@@ -1071,6 +802,29 @@
       gl.uniform3fv(cameraPositionLocation, eye);
       gl.uniformMatrix4fv(projectionLocation, false, projection);
       gl.uniformMatrix4fv(viewLocation, false, view);
+      const skyForward = normalize([
+        target[0] - eye[0],
+        target[1] - eye[1],
+        target[2] - eye[2],
+      ]);
+      const skyRight = normalize(cross(skyForward, [0, 1, 0]));
+      const skyUp = cross(skyRight, skyForward);
+      gl.disable(gl.DEPTH_TEST);
+      gl.depthMask(false);
+      gl.useProgram(skyProgram);
+      gl.uniform3fv(skyForwardLocation, skyForward);
+      gl.uniform3fv(skyRightLocation, skyRight);
+      gl.uniform3fv(skyUpLocation, skyUp);
+      gl.uniform1f(skyAspectLocation, width / height);
+      gl.uniform1f(skyTanHalfFovLocation, Math.tan(Math.PI / 6));
+      gl.activeTexture(gl.TEXTURE7);
+      gl.bindTexture(gl.TEXTURE_2D, skyTexture);
+      gl.bindVertexArray(skyVertexArray);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.depthMask(true);
+      gl.enable(gl.DEPTH_TEST);
+
+      gl.useProgram(program);
       gl.bindVertexArray(vertexArray);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, diffuseTexture);
@@ -1125,53 +879,264 @@
       gl.bindBuffer(gl.ARRAY_BUFFER, enemyBuffer);
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(enemyVertices), gl.DYNAMIC_DRAW);
       gl.drawArrays(gl.TRIANGLES, 0, enemyVertices.length / 12);
+
+      const rainVertices = new Float32Array(rainDrops.length * 6);
+      for (let index = 0; index < rainDrops.length; index += 1) {
+        const drop = rainDrops[index];
+        const offset = index * 6;
+        rainVertices[offset] = drop.x;
+        rainVertices[offset + 1] = drop.y;
+        rainVertices[offset + 2] = drop.z;
+        rainVertices[offset + 3] = drop.x - 0.02;
+        rainVertices[offset + 4] = drop.y - drop.length;
+        rainVertices[offset + 5] = drop.z - 0.04;
+      }
+      gl.useProgram(rainProgram);
+      gl.uniformMatrix4fv(rainProjectionLocation, false, projection);
+      gl.uniformMatrix4fv(rainViewLocation, false, view);
+      gl.bindVertexArray(rainVertexArray);
+      gl.bindBuffer(gl.ARRAY_BUFFER, rainBuffer);
+      gl.bufferData(gl.ARRAY_BUFFER, rainVertices, gl.DYNAMIC_DRAW);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.depthMask(false);
+      gl.drawArrays(gl.LINES, 0, rainVertices.length / 3);
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
       weaponRenderer?.render(projection);
+    }
+
+    let assetLoadingPromise = null;
+    let gameLoadingRequested = false;
+    let loadedAssetCount = 0;
+    let failedAssetCount = 0;
+    let assetProgressCallback = null;
+    let scheduledAssetWork = null;
+    let scheduledAssetWorkType = null;
+
+    function scheduleAssetWork(callback) {
+      if (gameLoadingRequested) {
+        scheduledAssetWorkType = "animation";
+        scheduledAssetWork = requestAnimationFrame(() => {
+          scheduledAssetWork = null;
+          scheduledAssetWorkType = null;
+          callback();
+        });
+      } else if (typeof window.requestIdleCallback === "function") {
+        scheduledAssetWorkType = "idle";
+        scheduledAssetWork = window.requestIdleCallback(() => {
+          scheduledAssetWork = null;
+          scheduledAssetWorkType = null;
+          callback();
+        });
+      } else {
+        scheduledAssetWorkType = "timeout";
+        scheduledAssetWork = window.setTimeout(() => {
+          scheduledAssetWork = null;
+          scheduledAssetWorkType = null;
+          callback();
+        }, 200);
+      }
+    }
+
+    function reprioritizeAssetWork(forGame) {
+      gameLoadingRequested = forGame;
+      if (scheduledAssetWork === null) return;
+      if (scheduledAssetWorkType === "idle" && typeof window.cancelIdleCallback === "function") {
+        window.cancelIdleCallback(scheduledAssetWork);
+      } else if (scheduledAssetWorkType === "animation") {
+        cancelAnimationFrame(scheduledAssetWork);
+      } else if (scheduledAssetWorkType === "timeout") {
+        window.clearTimeout(scheduledAssetWork);
+      }
+      scheduledAssetWork = null;
+      scheduledAssetWorkType = null;
+      scheduleNextAsset();
+    }
+
+    function scheduleIdleUpload(callback) {
+      if (gameLoadingRequested) {
+        requestAnimationFrame(callback);
+      } else if (typeof window.requestIdleCallback === "function") {
+        window.requestIdleCallback(callback);
+      } else {
+        window.setTimeout(callback, 100);
+      }
     }
 
     function loadMaterialTexture(texture, path, internalFormat) {
       return new Promise((resolve, reject) => {
         const image = new Image();
         image.onload = () => {
-          gl.bindTexture(gl.TEXTURE_2D, texture);
-          gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-          gl.texImage2D(
-            gl.TEXTURE_2D,
-            0,
-            internalFormat,
-            gl.RGBA,
-            gl.UNSIGNED_BYTE,
-            image,
-          );
-          gl.generateMipmap(gl.TEXTURE_2D);
-          resolve();
+          scheduleIdleUpload(() => {
+            gl.bindTexture(gl.TEXTURE_2D, texture);
+            gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+            gl.texImage2D(
+              gl.TEXTURE_2D,
+              0,
+              internalFormat,
+              gl.RGBA,
+              gl.UNSIGNED_BYTE,
+              image,
+            );
+            gl.generateMipmap(gl.TEXTURE_2D);
+            resolve();
+          });
         };
         image.onerror = () => reject(new Error(`Could not load room material: ${path}`));
+        image.decoding = "async";
+        image.fetchPriority = "low";
         image.src = path;
       });
     }
 
-    window.roomScene = { render, turn, control, reset, setLightingMode, selectWeapon, shoot };
+    function loadSkyTexture(path) {
+      return new Promise((resolve, reject) => {
+        const image = new Image();
+        image.onload = () => {
+          scheduleIdleUpload(() => {
+            const previousFlipY = gl.getParameter(gl.UNPACK_FLIP_Y_WEBGL);
+            gl.bindTexture(gl.TEXTURE_2D, skyTexture);
+            gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+            gl.texImage2D(
+              gl.TEXTURE_2D,
+              0,
+              gl.SRGB8_ALPHA8,
+              gl.RGBA,
+              gl.UNSIGNED_BYTE,
+              image,
+            );
+            gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, previousFlipY);
+            gl.generateMipmap(gl.TEXTURE_2D);
+            resolve();
+          });
+        };
+        image.onerror = () => reject(new Error(`Could not load sky texture: ${path}`));
+        image.decoding = "async";
+        image.fetchPriority = "low";
+        image.src = path;
+      });
+    }
+
+    const assetTasks = [
+      {
+        load: () => loadMaterialTexture(diffuseTexture, "img/forest_ground_04_diff_1k.jpg", gl.SRGB8_ALPHA8),
+        error: "A floor texture could not be loaded.",
+      },
+      {
+        load: () => loadMaterialTexture(displacementTexture, "img/forest_ground_04_disp_1k.png", gl.RGBA8),
+        error: "A floor texture could not be loaded.",
+      },
+      {
+        load: () => loadMaterialTexture(normalTexture, "img/forest_ground_04_nor_gl_1k.png", gl.RGBA8),
+        error: "A floor texture could not be loaded.",
+      },
+      {
+        load: () => loadMaterialTexture(roughnessTexture, "img/forest_ground_04_rough_1k.png", gl.RGBA8),
+        error: "A floor texture could not be loaded.",
+      },
+      {
+        load: () => loadMaterialTexture(wallDiffuseTexture, "img/dark_rock_diff_1k.jpg", gl.SRGB8_ALPHA8),
+        error: "A wall texture could not be loaded.",
+      },
+      {
+        load: () => loadMaterialTexture(wallNormalTexture, "img/dark_rock_nor_gl_1k.jpg", gl.RGBA8),
+        error: "A wall texture could not be loaded.",
+      },
+      {
+        load: () => loadMaterialTexture(wallArmTexture, "img/dark_rock_arm_1k.jpg", gl.RGBA8),
+        error: "A wall texture could not be loaded.",
+      },
+      {
+        load: () => loadSkyTexture("img/doom_sky03.png"),
+        error: "The sky texture could not be loaded.",
+      },
+      {
+        load: () => window.createWeaponRenderer(gl, (error) => {
+          showError("The demon model could not be loaded; block enemies are shown instead.", error);
+        }, () => new Promise((resolve) => scheduleIdleUpload(resolve))).then((renderer) => {
+          weaponRenderer = renderer;
+          weaponRenderer.select(selectedWeapon);
+          render();
+        }),
+        error: "The weapon models could not be loaded.",
+      },
+    ];
+
+    function reportAssetProgress() {
+      if (assetProgressCallback) {
+        assetProgressCallback(loadedAssetCount, assetTasks.length, failedAssetCount);
+      }
+    }
+
+    function scheduleNextAsset() {
+      if (loadedAssetCount >= assetTasks.length) return;
+      scheduleAssetWork(() => {
+        const task = assetTasks[loadedAssetCount];
+        Promise.resolve()
+          .then(task.load)
+          .then(render)
+          .catch((error) => {
+            failedAssetCount += 1;
+            showError(task.error, error);
+          })
+          .finally(() => {
+            loadedAssetCount += 1;
+            reportAssetProgress();
+            if (loadedAssetCount === assetTasks.length) {
+              resolveAssetLoading({
+                loaded: loadedAssetCount - failedAssetCount,
+                total: assetTasks.length,
+                failed: failedAssetCount,
+              });
+            } else {
+              scheduleNextAsset();
+            }
+          });
+      });
+    }
+
+    let resolveAssetLoading;
+
+    function loadAssets(onProgress) {
+      assetProgressCallback = onProgress || assetProgressCallback;
+      reprioritizeAssetWork(true);
+      if (!assetLoadingPromise) {
+        assetLoadingPromise = new Promise((resolve) => {
+          resolveAssetLoading = resolve;
+          reportAssetProgress();
+          scheduleNextAsset();
+        });
+      } else {
+        reportAssetProgress();
+      }
+      return assetLoadingPromise;
+    }
+
+    function preloadAssets() {
+      if (loadedAssetCount >= assetTasks.length) return;
+      reprioritizeAssetWork(false);
+      if (!assetLoadingPromise) {
+        assetLoadingPromise = new Promise((resolve) => {
+          resolveAssetLoading = resolve;
+          scheduleNextAsset();
+        });
+      }
+    }
+
+    window.roomScene = {
+      render,
+      turn,
+      control,
+      reset,
+      setQualitySettings,
+      selectWeapon,
+      shoot,
+      loadAssets,
+      preloadAssets,
+    };
     window.addEventListener("resize", render);
-    Promise.all([
-      loadMaterialTexture(diffuseTexture, "img/forest_ground_04_diff_1k.jpg", gl.SRGB8_ALPHA8),
-      loadMaterialTexture(displacementTexture, "img/forest_ground_04_disp_1k.png", gl.RGBA8),
-      loadMaterialTexture(normalTexture, "img/forest_ground_04_nor_gl_1k.png", gl.RGBA8),
-      loadMaterialTexture(roughnessTexture, "img/forest_ground_04_rough_1k.png", gl.RGBA8),
-      loadMaterialTexture(wallDiffuseTexture, "img/dark_rock_diff_1k.jpg", gl.SRGB8_ALPHA8),
-      loadMaterialTexture(wallNormalTexture, "img/dark_rock_nor_gl_1k.jpg", gl.RGBA8),
-      loadMaterialTexture(wallArmTexture, "img/dark_rock_arm_1k.jpg", gl.RGBA8),
-    ]).then(render).catch((error) => {
-      showError("The room material images could not be loaded.", error);
-    });
-    window.createWeaponRenderer(gl, (error) => {
-      showError("The demon model could not be loaded; block enemies are shown instead.", error);
-    }).then((renderer) => {
-      weaponRenderer = renderer;
-      weaponRenderer.select(selectedWeapon);
-      render();
-    }).catch((error) => {
-      showError("The weapon model could not be loaded.", error);
-    });
+    render();
   } catch (error) {
     showError("The WebGL2 room could not be initialized.", error);
     window.roomScene = {
@@ -1179,9 +1144,11 @@
       turn() {},
       control() {},
       reset() {},
-      setLightingMode() {},
+      setQualitySettings() {},
       selectWeapon() {},
       shoot() {},
+      loadAssets: async () => ({ loaded: 0, total: 0, failed: 0 }),
+      preloadAssets() {},
     };
   }
 })();

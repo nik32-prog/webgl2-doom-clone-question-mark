@@ -5,7 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#100d0d">
     <title>DOOM WEBGL2 CLONE</title>
-    <link rel="stylesheet" href="main.css">
+    <link rel="stylesheet" href="main.css?v=0.0.2-quality-1">
+    <link rel="stylesheet" href="game.css?v=0.0.2-quality-1">
   </head>
   <body>
     <main class="screen">
@@ -36,6 +37,12 @@
         <div class="movement-stick" id="movement-stick" role="group" aria-label="Movement joystick. Drag up to move forward.">
           <span class="movement-stick__thumb" aria-hidden="true"></span>
         </div>
+        <section class="loading-overlay" id="loading-overlay" aria-labelledby="loading-title" aria-live="polite" hidden>
+          <h2 id="loading-title">PREPARING ARENA</h2>
+          <p id="loading-status">Loading textures and models...</p>
+          <progress id="game-loading-progress" max="9" value="0" aria-label="Game loading progress"></progress>
+          <p class="loading-count" id="loading-count">0 / 9 ASSETS</p>
+        </section>
         <button class="fire-button" id="fire-button" type="button" aria-label="Fire weapon">FIRE</button>
         <button class="weapon-switch-button" id="weapon-switch-button" type="button" aria-label="Switch weapon">SWITCH</button>
         <button class="jump-button" id="jump-button" type="button">JUMP</button>
@@ -43,21 +50,18 @@
         <section class="pause-menu" id="pause-menu" aria-labelledby="pause-title" hidden>
           <p class="eyebrow">Game paused</p>
           <h2 id="pause-title">PAUSED</h2>
-          <label for="lighting-mode">LIGHTING MODE</label>
-          <select id="lighting-mode">
-            <option value="ambient">AMBIENT</option>
-            <option value="point">POINT LIGHTS</option>
-            <option value="mixed" selected>AMBIENT + POINT</option>
-          </select>
           <button class="resume-button" id="resume-button" type="button">RESUME</button>
           <p class="pause-hint">PRESS P OR ESC TO RESUME · Q TO MAIN MENU</p>
         </section>
       </section>
       <div class="scanlines" aria-hidden="true"></div>
     </main>
-    <script src="audio.js"></script>
-    <script src="weapon.js?v=demon-enemies-2"></script>
-    <script src="scene.js?v=0.0.2"></script>
-    <script src="main.js?v=0.0.2"></script>
+    <script src="audio.js?v=0.0.2-squelch-1"></script>
+    <script src="weapon-model-loader.js?v=0.0.2-modular-1"></script>
+    <script src="weapon.js?v=0.0.2-modular-1"></script>
+    <script src="scene-shaders.js?v=0.0.2-quality-1"></script>
+    <script src="scene-geometry.js?v=0.0.2-modular-1"></script>
+    <script src="scene.js?v=0.0.2-quality-1"></script>
+    <script src="main.js?v=0.0.2-quality-1"></script>
   </body>
 </html>
