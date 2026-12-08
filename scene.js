@@ -66,15 +66,40 @@
     uniform sampler2D uDisplacementTexture;
     uniform sampler2D uNormalTexture;
     uniform sampler2D uRoughnessTexture;
+    uniform sampler2D uWallDiffuseTexture;
+    uniform sampler2D uWallNormalTexture;
+    uniform sampler2D uWallArmTexture;
     out vec4 outColor;
 
     void main() {
       vec3 normal = normalize(vNormal);
       vec3 albedo = vColor;
       float roughness = 1.0;
-      if (vTextured > 0.5) {
+      float metallic = 0.0;
+      if (vTextured > 1.5) {
+        albedo *= texture(uWallDiffuseTexture, vTextureCoord).rgb;
+        vec3 arm = texture(uWallArmTexture, vTextureCoord).rgb;
+        roughness = arm.g;
+        metallic = arm.b;
+        vec2 uvDx = dFdx(vTextureCoord);
+        vec2 uvDy = dFdy(vTextureCoord);
+        float determinant = uvDx.x * uvDy.y - uvDx.y * uvDy.x;
+        if (abs(determinant) > 0.00001) {
+          vec3 positionDx = dFdx(vWorldPosition);
+          vec3 positionDy = dFdy(vWorldPosition);
+          vec3 tangentRaw = (positionDx * uvDy.y - positionDy * uvDx.y) / determinant;
+          vec3 bitangentRaw = (-positionDx * uvDy.x + positionDy * uvDx.x) / determinant;
+          vec3 tangent = normalize(tangentRaw - normal * dot(normal, tangentRaw));
+          vec3 bitangent = normalize(cross(normal, tangent));
+          if (dot(bitangent, bitangentRaw) < 0.0) bitangent = -bitangent;
+          vec3 mappedNormal = texture(uWallNormalTexture, vTextureCoord).rgb * 2.0 - 1.0;
+          mappedNormal.xy *= 2.0;
+          normal = normalize(
+            tangent * mappedNormal.x + bitangent * mappedNormal.y + normal * mappedNormal.z
+          );
+        }
+      } else if (vTextured > 0.5) {
         albedo *= texture(uDiffuseTexture, vTextureCoord).rgb;
-        float height = texture(uDisplacementTexture, vTextureCoord).r;
         roughness = texture(uRoughnessTexture, vTextureCoord).r;
         vec2 uvDx = dFdx(vTextureCoord);
         vec2 uvDy = dFdy(vTextureCoord);
@@ -82,9 +107,50 @@
         if (abs(determinant) > 0.00001) {
           vec3 positionDx = dFdx(vWorldPosition);
           vec3 positionDy = dFdy(vWorldPosition);
-          vec3 tangent = (positionDx * uvDy.y - positionDy * uvDx.y) / determinant;
-          vec3 bitangent = (-positionDx * uvDy.x + positionDy * uvDx.x) / determinant;
-          vec3 mappedNormal = texture(uNormalTexture, vTextureCoord).rgb * 2.0 - 1.0;
+          vec3 tangentRaw = (positionDx * uvDy.y - positionDy * uvDx.y) / determinant;
+          vec3 bitangentRaw = (-positionDx * uvDy.x + positionDy * uvDx.x) / determinant;
+          vec3 tangent = normalize(tangentRaw - normal * dot(normal, tangentRaw));
+          vec3 bitangent = normalize(cross(normal, tangent));
+          if (dot(bitangent, bitangentRaw) < 0.0) bitangent = -bitangent;
+          vec3 viewDirection = normalize(uCameraPosition - vWorldPosition);
+          vec3 tangentViewDirection = vec3(
+            dot(viewDirection, tangent),
+            dot(viewDirection, bitangent),
+            dot(viewDirection, normal)
+          );
+          float layerCount = mix(16.0, 6.0, clamp(abs(tangentViewDirection.z), 0.0, 1.0));
+          float layerDepth = 1.0 / layerCount;
+          vec2 uvStep = tangentViewDirection.xy
+            / max(tangentViewDirection.z, 0.25) * 0.025 / layerCount;
+          vec2 materialUV = vTextureCoord;
+          vec2 previousUV = materialUV;
+          float layerPosition = 0.0;
+          float sampledHeight = texture(uDisplacementTexture, materialUV).r;
+          for (int layerIndex = 0; layerIndex < 16; layerIndex++) {
+            if (float(layerIndex) >= layerCount || layerPosition >= sampledHeight) break;
+            previousUV = materialUV;
+            materialUV -= uvStep;
+            layerPosition += layerDepth;
+            sampledHeight = texture(uDisplacementTexture, materialUV).r;
+          }
+          float afterDepth = sampledHeight - layerPosition;
+          float beforeDepth = texture(uDisplacementTexture, previousUV).r
+            - layerPosition + layerDepth;
+          float depthDifference = afterDepth - beforeDepth;
+          float safeDepthDifference = abs(depthDifference) > 0.0001
+            ? depthDifference
+            : (depthDifference < 0.0 ? -0.0001 : 0.0001);
+          float interpolation = clamp(
+            afterDepth / safeDepthDifference,
+            0.0,
+            1.0
+          );
+          materialUV = mix(materialUV, previousUV, interpolation);
+          albedo = vColor * texture(uDiffuseTexture, materialUV).rgb;
+          float height = texture(uDisplacementTexture, materialUV).r;
+          roughness = texture(uRoughnessTexture, materialUV).r;
+          vec3 mappedNormal = texture(uNormalTexture, materialUV).rgb * 2.0 - 1.0;
+          mappedNormal.xy *= 2.0;
           normal = normalize(
             tangent * mappedNormal.x + bitangent * mappedNormal.y + normal * mappedNormal.z
           );
@@ -94,7 +160,7 @@
             heightDx * uvDy.y - heightDy * uvDx.y,
             -heightDx * uvDy.x + heightDy * uvDx.x
           ) / determinant;
-          normal = normalize(normal - 0.035 * (
+          normal = normalize(normal - 0.07 * (
             tangent * heightGradient.x + bitangent * heightGradient.y
           ));
         }
@@ -102,6 +168,8 @@
       float hemisphere = clamp(normal.y * 0.5 + 0.5, 0.0, 1.0);
       vec3 ambient = mix(uGroundAmbient, uSkyAmbient, hemisphere);
       vec3 pointLighting = vec3(0.0);
+      roughness = mix(clamp(roughness, 0.04, 1.0), 0.12, 0.75);
+      vec3 specularColor = mix(vec3(0.04), albedo, metallic);
 
       for (int i = 0; i < 2; i++) {
         vec3 toLight = uLightPositions[i] - vWorldPosition;
@@ -114,9 +182,8 @@
           mix(64.0, 4.0, roughness)
         );
         float attenuation = 1.0 / (1.0 + 0.08 * distanceToLight + 0.025 * distanceToLight * distanceToLight);
-        pointLighting += uLightColors[i] * (
-          diffuse + specular * mix(0.3, 0.02, roughness)
-        ) * attenuation * 2.6;
+        pointLighting += uLightColors[i] * diffuse * (1.0 - metallic) * attenuation * 2.6;
+        pointLighting += uLightColors[i] * specularColor * specular * 0.2 * attenuation * 2.6;
       }
 
       vec3 lighting = vec3(0.12) + pointLighting;
@@ -160,10 +227,11 @@
     return program;
   }
 
-  function addQuad(vertices, corners, normal, color, textureCoordinates = null) {
+  function addQuad(vertices, corners, normal, color, textureCoordinates = null, materialType = null) {
     for (const index of [0, 1, 2, 0, 2, 3]) {
       const uv = textureCoordinates?.[index] ?? [0, 0];
-      vertices.push(...corners[index], ...normal, ...color, ...uv, textureCoordinates ? 1 : 0);
+      const textured = materialType ?? (textureCoordinates ? 1 : 0);
+      vertices.push(...corners[index], ...normal, ...color, ...uv, textured);
     }
   }
 
@@ -171,17 +239,21 @@
   const playerHalfWidth = 0.35;
   const playerHalfHeight = 0.9;
   const playerEyeOffset = 0.65;
-  const obstacles = [
-    { center: [0, 0.6, 0.5], half: [2.2, 0.6, 0.65], color: [0.67, 0.21, 0.12] },
-    { center: [5, 1.05, -9], half: [1.4, 1.05, 1.4], color: [0.14, 0.42, 0.52] },
-    { center: [-5, 0.45, -12], half: [1.5, 0.45, 1.5], color: [0.75, 0.42, 0.15] },
-    { center: [0, 1.15, -20], half: [2.1, 1.15, 1.1], color: [0.55, 0.3, 0.52] },
-  ];
+  const rampEdges = [-5, -13, -17, -24];
+
+  function terrainHeightAt(z) {
+    if (z > rampEdges[0] || z < rampEdges[3]) return roomBounds.floor;
+    if (z > rampEdges[1]) return (rampEdges[0] - z) * 0.3;
+    if (z >= rampEdges[2]) return 2.4;
+    return (z - rampEdges[3]) * (2.4 / (rampEdges[2] - rampEdges[3]));
+  }
+
   const enemies = [
     { x: -8, z: -15, startX: -8, startZ: -15, centerY: 0.8, halfX: 1.2, halfY: 0.8, halfZ: 0.6, yaw: 0, speed: 1.5, health: 3, alive: true, hitTimer: 0, color: [0.82, 0.12, 0.08] },
     { x: 8, z: -18, startX: 8, startZ: -18, centerY: 0.8, halfX: 1.2, halfY: 0.8, halfZ: 0.6, yaw: 0, speed: 1.35, health: 3, alive: true, hitTimer: 0, color: [0.72, 0.18, 0.08] },
     { x: 0, z: -27, startX: 0, startZ: -27, centerY: 0.8, halfX: 1.2, halfY: 0.8, halfZ: 0.6, yaw: 0, speed: 1.6, health: 3, alive: true, hitTimer: 0, color: [0.9, 0.24, 0.08] },
   ];
+  for (const enemy of enemies) enemy.centerY = terrainHeightAt(enemy.z) + enemy.halfY;
   const initialEnemyCount = enemies.length;
   const enemySpawnInterval = 10;
   const maxAliveEnemies = 15;
@@ -280,19 +352,30 @@
       [right, ceiling, back], [left, ceiling, back],
     ], [0, 0, 1], [0.68, 0.36, 0.12]);
 
-    addQuad(vertices, [
-      [left, floor, front], [right, floor, front],
-      [right, floor, back], [left, floor, back],
-    ], [0, 1, 0], [0.30, 0.27, 0.30]);
+    const floorSections = [
+      [front, rampEdges[0]],
+      [rampEdges[0], rampEdges[1]],
+      [rampEdges[1], rampEdges[2]],
+      [rampEdges[2], rampEdges[3]],
+      [rampEdges[3], back],
+    ];
+    for (const [sectionFront, sectionBack] of floorSections) {
+      const frontHeight = terrainHeightAt(sectionFront);
+      const backHeight = terrainHeightAt(sectionBack);
+      const normal = normalize([0, sectionFront - sectionBack, backHeight - frontHeight]);
+      addQuad(vertices, [
+        [left, frontHeight, sectionFront], [right, frontHeight, sectionFront],
+        [right, backHeight, sectionBack], [left, backHeight, sectionBack],
+      ], normal, [0.9, 0.9, 0.9], [
+        [0, 0], [right - left, 0],
+        [right - left, sectionFront - sectionBack], [0, sectionFront - sectionBack],
+      ]);
+    }
 
     addQuad(vertices, [
       [left, ceiling, back], [right, ceiling, back],
       [right, ceiling, front], [left, ceiling, front],
     ], [0, -1, 0], [0.38, 0.34, 0.34]);
-
-    for (const obstacle of obstacles) {
-      addBox(vertices, obstacle.center, obstacle.half, [0.9, 0.9, 0.9], true);
-    }
 
     return new Float32Array(vertices);
   }
@@ -447,6 +530,7 @@
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.generateMipmap(gl.TEXTURE_2D);
     }
 
     initializeTexture(diffuseTexture, [255, 255, 255, 255]);
@@ -543,14 +627,12 @@
         return false;
       }
 
-      function overlapsBody(obstacle) {
+      function overlapsBody(otherBody) {
         const verticallySeparated =
-          centerY + halfY <= obstacle.center[1] - obstacle.half[1]
-          || centerY - halfY >= obstacle.center[1] + obstacle.half[1];
-        return !verticallySeparated && overlapsHorizontal(x, z, obstacle, halfX, halfZ, angle);
+          centerY + halfY <= otherBody.center[1] - otherBody.half[1]
+          || centerY - halfY >= otherBody.center[1] + otherBody.half[1];
+        return !verticallySeparated && overlapsHorizontal(x, z, otherBody, halfX, halfZ, angle);
       }
-
-      if (obstacles.some(overlapsBody)) return false;
 
       for (const enemy of enemies) {
         if (!enemy.alive) continue;
@@ -629,6 +711,7 @@
           ...template,
           x,
           z,
+          centerY: terrainHeightAt(z) + template.halfY,
           startX: x,
           startZ: z,
           color: [...template.color],
@@ -666,6 +749,7 @@
       for (const enemy of enemies) {
         if (!enemy.alive) continue;
         enemy.hitTimer = Math.max(0, enemy.hitTimer - deltaTime);
+        enemy.centerY = terrainHeightAt(enemy.z) + enemy.halfY;
         const deltaX = player.x - enemy.x;
         const deltaZ = player.z - enemy.z;
         const distance = Math.hypot(deltaX, deltaZ);
@@ -684,6 +768,7 @@
           enemy.halfZ,
           enemy,
         );
+        enemy.centerY = terrainHeightAt(enemy.z) + enemy.halfY;
       }
     }
 
@@ -746,11 +831,7 @@
           }
         }
 
-        const obstacleDistance = Math.min(...obstacles.map((obstacle) => (
-          rayBoxDistance(previousPosition, bullet.direction, obstacle.center, obstacle.half, obstacle.angle)
-          ?? Number.POSITIVE_INFINITY
-        )));
-        if (hitEnemy && hitDistance < obstacleDistance) {
+        if (hitEnemy) {
           const impact = previousPosition.map(
             (value, axis) => value + bullet.direction[axis] * hitDistance,
           );
@@ -758,11 +839,6 @@
           bullets.splice(index, 1);
           continue;
         }
-        if (obstacleDistance <= travelDistance) {
-          bullets.splice(index, 1);
-          continue;
-        }
-
         bullet.position = nextPosition;
         bullet.distance += travelDistance;
         if (bullet.distance >= bullet.maxDistance) bullets.splice(index, 1);
@@ -786,7 +862,6 @@
     }
 
     function updateVertical(deltaTime, jumpRequested) {
-      const previousY = player.centerY;
       if (jumpRequested && player.jumpsUsed < 2) {
         player.velocityY = player.jumpsUsed === 0 ? 9.5 : 8.5;
         player.jumpsUsed += 1;
@@ -795,38 +870,11 @@
       player.velocityY -= 22 * deltaTime;
       player.centerY += player.velocityY * deltaTime;
 
-      if (player.velocityY <= 0 && player.centerY - playerHalfHeight <= roomBounds.floor) {
-        player.centerY = roomBounds.floor + playerHalfHeight;
+      const floorHeight = terrainHeightAt(player.z);
+      if (player.velocityY <= 0 && player.centerY - playerHalfHeight <= floorHeight) {
+        player.centerY = floorHeight + playerHalfHeight;
         player.velocityY = 0;
         player.jumpsUsed = 0;
-      } else {
-        for (const obstacle of obstacles) {
-          if (!overlapsHorizontal(player.x, player.z, obstacle)) continue;
-          const obstacleBottom = obstacle.center[1] - obstacle.half[1];
-          const obstacleTop = obstacle.center[1] + obstacle.half[1];
-          const previousBottom = previousY - playerHalfHeight;
-          const previousTop = previousY + playerHalfHeight;
-          const currentBottom = player.centerY - playerHalfHeight;
-          const currentTop = player.centerY + playerHalfHeight;
-
-          if (
-            player.velocityY < 0 && previousBottom >= obstacleTop
-            && currentBottom <= obstacleTop
-          ) {
-            player.centerY = obstacleTop + playerHalfHeight;
-            player.velocityY = 0;
-            player.jumpsUsed = 0;
-            break;
-          }
-          if (
-            player.velocityY > 0 && previousTop <= obstacleBottom
-            && currentTop >= obstacleBottom
-          ) {
-            player.centerY = obstacleBottom - playerHalfHeight;
-            player.velocityY = 0;
-            break;
-          }
-        }
       }
 
       if (player.centerY + playerHalfHeight > roomBounds.ceiling) {
@@ -855,6 +903,12 @@
         playerHalfHeight,
         playerHalfWidth,
       );
+      const floorHeight = terrainHeightAt(player.z);
+      if (player.velocityY <= 0 && player.centerY - playerHalfHeight < floorHeight) {
+        player.centerY = floorHeight + playerHalfHeight;
+        player.velocityY = 0;
+        player.jumpsUsed = 0;
+      }
       updateEnemies(deltaTime);
       updateBullets(deltaTime);
       updateBloodParticles(deltaTime);
@@ -891,7 +945,7 @@
     function reset() {
       player.x = 0;
       player.z = 8;
-      player.centerY = playerHalfHeight;
+      player.centerY = terrainHeightAt(player.z) + playerHalfHeight;
       player.velocityY = 0;
       player.jumpsUsed = 0;
       yaw = 0;
@@ -901,6 +955,7 @@
       for (const enemy of enemies) {
         enemy.x = enemy.startX;
         enemy.z = enemy.startZ;
+        enemy.centerY = terrainHeightAt(enemy.z) + enemy.halfY;
         enemy.yaw = 0;
         enemy.health = 3;
         enemy.alive = true;
