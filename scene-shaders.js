@@ -22,7 +22,7 @@
       vTextured = aTextured;
     }
   `;
-
+  
   const fragmentShaderSource = `#version 300 es
     precision highp float;
     in vec3 vNormal;

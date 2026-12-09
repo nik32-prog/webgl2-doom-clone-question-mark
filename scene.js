@@ -96,7 +96,7 @@
   const maxAliveEnemies = 15;
   const bloodParticles = [];
   const bullets = [];
-  let enemySpawnElapsed = 0;
+  const enemySpawnState = { elapsed: 0 };
   let footstepDistance = 0;
 
   try {
@@ -470,39 +470,6 @@
       }
     }
 
-    function updateEnemies(deltaTime) {
-      enemySpawnElapsed += deltaTime;
-      if (enemySpawnElapsed >= enemySpawnInterval) {
-        enemySpawnElapsed -= enemySpawnInterval;
-        spawnEnemy();
-      }
-
-      for (const enemy of enemies) {
-        if (!enemy.alive) continue;
-        enemy.hitTimer = Math.max(0, enemy.hitTimer - deltaTime);
-        enemy.centerY = terrainHeightAt(enemy.z) + enemy.halfY;
-        const deltaX = player.x - enemy.x;
-        const deltaZ = player.z - enemy.z;
-        const distance = Math.hypot(deltaX, deltaZ);
-        enemy.yaw = Math.atan2(-deltaX, -deltaZ);
-        const stoppingDistance = 1.15;
-        if (distance <= stoppingDistance) continue;
-
-        const distanceToMove = Math.min(enemy.speed * deltaTime, distance - stoppingDistance);
-        moveBody(
-          enemy,
-          (deltaX / distance) * distanceToMove,
-          (deltaZ / distance) * distanceToMove,
-          enemy.yaw,
-          enemy.halfX,
-          enemy.halfY,
-          enemy.halfZ,
-          enemy,
-        );
-        enemy.centerY = terrainHeightAt(enemy.z) + enemy.halfY;
-      }
-    }
-
     function spawnBlood(position) {
       for (let index = 0; index < 14; index += 1) {
         const angle = Math.random() * Math.PI * 2;
@@ -669,7 +636,15 @@
       } else {
         footstepDistance = 0;
       }
-      updateEnemies(deltaTime);
+      window.updateEnemies(deltaTime, {
+        enemies,
+        player,
+        spawnState: enemySpawnState,
+        spawnInterval: enemySpawnInterval,
+        spawnEnemy,
+        terrainHeightAt,
+        moveBody,
+      });
       updateBullets(deltaTime);
       updateBloodParticles(deltaTime);
       updateRain(deltaTime);
@@ -720,7 +695,7 @@
       pitch = 0;
       lastShotTime = Number.NEGATIVE_INFINITY;
       enemies.length = initialEnemyCount;
-      enemySpawnElapsed = 0;
+      enemySpawnState.elapsed = 0;
       for (const enemy of enemies) {
         enemy.x = enemy.startX;
         enemy.z = enemy.startZ;

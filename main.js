@@ -79,6 +79,7 @@ let qualitySettings = { ...qualityPresets[selectedQualityPreset] };
 const heldKeys = new Set();
 const turnSpeed = 1.8;
 const moveSpeed = 8;
+const sprintMultiplier = 1.65;
 let controlFrame = null;
 let previousFrameTime = 0;
 let joystickPointerId = null;
@@ -227,8 +228,9 @@ function updateGameControls(time) {
 
   yaw *= turnSpeed * deltaTime;
   pitch *= turnSpeed * deltaTime;
-  forward *= moveSpeed * deltaTime;
-  strafe *= moveSpeed * deltaTime;
+  const currentMoveSpeed = heldKeys.has("shift") ? moveSpeed * sprintMultiplier : moveSpeed;
+  forward *= currentMoveSpeed * deltaTime;
+  strafe *= currentMoveSpeed * deltaTime;
 
   const shouldJump = jumpQueued;
   jumpQueued = false;
@@ -500,7 +502,7 @@ document.addEventListener("keydown", (event) => {
       if (!event.repeat) jumpQueued = true;
       return;
     }
-    if (["arrowleft", "arrowright", "arrowup", "arrowdown", "w", "a", "s", "d"].includes(key)) {
+    if (["arrowleft", "arrowright", "arrowup", "arrowdown", "w", "a", "s", "d", "shift"].includes(key)) {
       event.preventDefault();
       heldKeys.add(key);
     }
