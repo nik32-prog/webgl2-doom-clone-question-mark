@@ -170,10 +170,12 @@
     const wallDiffuseTexture = gl.createTexture();
     const wallNormalTexture = gl.createTexture();
     const wallArmTexture = gl.createTexture();
+    const wallHeightTexture = gl.createTexture();
     const skyTexture = gl.createTexture();
     if (
       !diffuseTexture || !displacementTexture || !normalTexture || !roughnessTexture
-      || !wallDiffuseTexture || !wallNormalTexture || !wallArmTexture || !skyTexture
+      || !wallDiffuseTexture || !wallNormalTexture || !wallArmTexture
+      || !wallHeightTexture || !skyTexture
     ) {
       throw new Error("Could not allocate room material textures.");
     }
@@ -205,6 +207,7 @@
     initializeTexture(wallDiffuseTexture, [255, 255, 255, 255]);
     initializeTexture(wallNormalTexture, [128, 128, 255, 255]);
     initializeTexture(wallArmTexture, [255, 255, 0, 255]);
+    initializeTexture(wallHeightTexture, [128, 128, 128, 255]);
     initializeTexture(skyTexture, [8, 8, 12, 255]);
     gl.bindTexture(gl.TEXTURE_2D, skyTexture);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
@@ -217,6 +220,7 @@
     gl.uniform1i(gl.getUniformLocation(program, "uWallDiffuseTexture"), 4);
     gl.uniform1i(gl.getUniformLocation(program, "uWallNormalTexture"), 5);
     gl.uniform1i(gl.getUniformLocation(program, "uWallArmTexture"), 6);
+    gl.uniform1i(gl.getUniformLocation(program, "uWallHeightTexture"), 7);
     gl.useProgram(skyProgram);
     gl.uniform1i(gl.getUniformLocation(skyProgram, "uSkyTexture"), 7);
     gl.useProgram(program);
@@ -815,6 +819,8 @@
       gl.bindTexture(gl.TEXTURE_2D, wallNormalTexture);
       gl.activeTexture(gl.TEXTURE6);
       gl.bindTexture(gl.TEXTURE_2D, wallArmTexture);
+      gl.activeTexture(gl.TEXTURE7);
+      gl.bindTexture(gl.TEXTURE_2D, wallHeightTexture);
       gl.drawArrays(gl.TRIANGLES, 0, vertices.length / 12);
 
       const enemyVertices = [];
@@ -1021,6 +1027,14 @@
       {
         load: () => loadMaterialTexture(wallArmTexture, "img/dark_rock_arm_1k.jpg", gl.RGBA8),
         error: "A wall texture could not be loaded.",
+      },
+      {
+        load: () => loadMaterialTexture(
+          wallHeightTexture,
+          "img/dark_rock_nor_gl_1k-height-1024-16bit.png",
+          gl.RGBA8,
+        ),
+        error: "A wall height map could not be loaded.",
       },
       {
         load: () => loadSkyTexture("img/doom_sky03.png"),

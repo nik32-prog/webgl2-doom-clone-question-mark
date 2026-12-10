@@ -48,6 +48,7 @@
     uniform sampler2D uWallDiffuseTexture;
     uniform sampler2D uWallNormalTexture;
     uniform sampler2D uWallArmTexture;
+    uniform sampler2D uWallHeightTexture;
     out vec4 outColor;
 
     void main() {
@@ -56,11 +57,9 @@
       float roughness = 1.0;
       float metallic = 0.0;
       if (vTextured > 1.5) {
-        vec3 wallAlbedo = texture(uWallDiffuseTexture, vTextureCoord).rgb;
-        albedo *= pow(wallAlbedo, vec3(0.72)) * 1.15;
-        vec3 arm = texture(uWallArmTexture, vTextureCoord).rgb;
-        roughness = arm.g;
-        metallic = arm.b;
+        vec2 wallUV = vTextureCoord;
+        vec3 wallAlbedo = texture(uWallDiffuseTexture, wallUV).rgb;
+        vec3 arm = texture(uWallArmTexture, wallUV).rgb;
         if (uParallaxEnabled) {
           vec2 uvDx = dFdx(vTextureCoord);
           vec2 uvDy = dFdy(vTextureCoord);
@@ -73,13 +72,52 @@
             vec3 tangent = normalize(tangentRaw - normal * dot(normal, tangentRaw));
             vec3 bitangent = normalize(cross(normal, tangent));
             if (dot(bitangent, bitangentRaw) < 0.0) bitangent = -bitangent;
-            vec3 mappedNormal = texture(uWallNormalTexture, vTextureCoord).rgb * 2.0 - 1.0;
+            vec3 viewDirection = normalize(uCameraPosition - vWorldPosition);
+            vec3 tangentViewDirection = vec3(
+              dot(viewDirection, tangent),
+              dot(viewDirection, bitangent),
+              dot(viewDirection, normal)
+            );
+            float maximumLayers = float(uParallaxSteps);
+            float layerCount = mix(
+              maximumLayers,
+              max(4.0, maximumLayers * 0.375),
+              clamp(abs(tangentViewDirection.z), 0.0, 1.0)
+            );
+            float layerDepth = 1.0 / layerCount;
+            vec2 uvStep = tangentViewDirection.xy
+              / max(tangentViewDirection.z, 0.25) * 0.025 / layerCount;
+            vec2 previousUV = wallUV;
+            float layerPosition = 0.0;
+            float sampledDepth = 1.0 - texture(uWallHeightTexture, wallUV).r;
+            for (int layerIndex = 0; layerIndex < 16; layerIndex++) {
+              if (float(layerIndex) >= layerCount || layerPosition >= sampledDepth) break;
+              previousUV = wallUV;
+              wallUV -= uvStep;
+              layerPosition += layerDepth;
+              sampledDepth = 1.0 - texture(uWallHeightTexture, wallUV).r;
+            }
+            float afterDepth = sampledDepth - layerPosition;
+            float beforeDepth = 1.0 - texture(uWallHeightTexture, previousUV).r
+              - layerPosition + layerDepth;
+            float depthDifference = afterDepth - beforeDepth;
+            float safeDepthDifference = abs(depthDifference) > 0.0001
+              ? depthDifference
+              : (depthDifference < 0.0 ? -0.0001 : 0.0001);
+            float interpolation = clamp(afterDepth / safeDepthDifference, 0.0, 1.0);
+            wallUV = mix(wallUV, previousUV, interpolation);
+            wallAlbedo = texture(uWallDiffuseTexture, wallUV).rgb;
+            arm = texture(uWallArmTexture, wallUV).rgb;
+            vec3 mappedNormal = texture(uWallNormalTexture, wallUV).rgb * 2.0 - 1.0;
             mappedNormal.xy *= 2.0;
             normal = normalize(
               tangent * mappedNormal.x + bitangent * mappedNormal.y + normal * mappedNormal.z
             );
           }
         }
+        albedo *= pow(wallAlbedo, vec3(0.72)) * 1.15;
+        roughness = arm.g;
+        metallic = arm.b;
       } else if (vTextured > 0.5) {
         albedo *= texture(uDiffuseTexture, vTextureCoord).rgb;
         roughness = texture(uRoughnessTexture, vTextureCoord).r;
