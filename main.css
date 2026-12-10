@@ -25,7 +25,7 @@ body {
   background:
     linear-gradient(90deg, #100d0d66, #100d0d22 50%, #100d0d77),
     linear-gradient(180deg, #100d0d33 0%, #100d0d33 45%, #100d0dcc 100%),
-    url("img/wallpaper_main.jpeg") center / cover no-repeat,
+    url("img/wallpapers/wallpaper_main.jpeg") center / cover no-repeat,
     #100d0d;
 }
 

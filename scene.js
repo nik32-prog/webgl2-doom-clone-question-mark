@@ -1001,43 +1001,43 @@
 
     const assetTasks = [
       {
-        load: () => loadMaterialTexture(diffuseTexture, "img/forest_ground_04_diff_1k.jpg", gl.SRGB8_ALPHA8),
+        load: () => loadMaterialTexture(diffuseTexture, "img/tex/forest_ground/forest_ground_04_diff_1k.jpg", gl.SRGB8_ALPHA8),
         error: "A floor texture could not be loaded.",
       },
       {
-        load: () => loadMaterialTexture(displacementTexture, "img/forest_ground_04_disp_1k.png", gl.RGBA8),
+        load: () => loadMaterialTexture(displacementTexture, "img/tex/forest_ground/forest_ground_04_disp_1k.png", gl.RGBA8),
         error: "A floor texture could not be loaded.",
       },
       {
-        load: () => loadMaterialTexture(normalTexture, "img/forest_ground_04_nor_gl_1k.png", gl.RGBA8),
+        load: () => loadMaterialTexture(normalTexture, "img/tex/forest_ground/forest_ground_04_nor_gl_1k.png", gl.RGBA8),
         error: "A floor texture could not be loaded.",
       },
       {
-        load: () => loadMaterialTexture(roughnessTexture, "img/forest_ground_04_rough_1k.png", gl.RGBA8),
+        load: () => loadMaterialTexture(roughnessTexture, "img/tex/forest_ground/forest_ground_04_rough_1k.png", gl.RGBA8),
         error: "A floor texture could not be loaded.",
       },
       {
-        load: () => loadMaterialTexture(wallDiffuseTexture, "img/dark_rock_diff_1k.jpg", gl.SRGB8_ALPHA8),
+        load: () => loadMaterialTexture(wallDiffuseTexture, "img/tex/dark_rock/dark_rock_diff_1k.jpg", gl.SRGB8_ALPHA8),
         error: "A wall texture could not be loaded.",
       },
       {
-        load: () => loadMaterialTexture(wallNormalTexture, "img/dark_rock_nor_gl_1k.jpg", gl.RGBA8),
+        load: () => loadMaterialTexture(wallNormalTexture, "img/tex/dark_rock/dark_rock_nor_gl_1k.jpg", gl.RGBA8),
         error: "A wall texture could not be loaded.",
       },
       {
-        load: () => loadMaterialTexture(wallArmTexture, "img/dark_rock_arm_1k.jpg", gl.RGBA8),
+        load: () => loadMaterialTexture(wallArmTexture, "img/tex/dark_rock/dark_rock_arm_1k.jpg", gl.RGBA8),
         error: "A wall texture could not be loaded.",
       },
       {
         load: () => loadMaterialTexture(
           wallHeightTexture,
-          "img/dark_rock_nor_gl_1k-height-1024-16bit.png",
+          "img/tex/dark_rock/dark_rock_nor_gl_1k-height-1024-16bit.png",
           gl.RGBA8,
         ),
         error: "A wall height map could not be loaded.",
       },
       {
-        load: () => loadSkyTexture("img/doom_sky03.png"),
+        load: () => loadSkyTexture("img/skyboxes/doom_sky03.png"),
         error: "The sky texture could not be loaded.",
       },
       {
